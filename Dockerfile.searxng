@@ -1,0 +1,4 @@
+# Custom SearXNG image: settings are part of the image, never a host bind mount.
+ARG SEARXNG_BASE_IMAGE=docker.io/searxng/searxng:latest
+FROM ${SEARXNG_BASE_IMAGE}
+COPY --chown=0:0 --chmod=0444 searxng/settings.yml /etc/searxng/settings.yml

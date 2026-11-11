@@ -1,0 +1,157 @@
+name: hermes
+
+# Hermes + SearXNG on rootless Podman (Windows 11, Hyper-V machine).
+#  - State: named volumes only. Config, Obsidian CA cert and the socket-group hook are baked into the image.
+#  - host-fwd: socat sidecar sharing hermes' network namespace. The Obsidian cert is issued for 127.0.0.1 and
+#    the files/inbox MCP servers reject "Host: host.containers.internal", so MCP traffic goes via 127.0.0.1.
+#  - Podman socket is mounted for terminal.backend=docker (sandbox containers). That is full control of this
+#    rootless Podman user; the VM has no Windows folder shares, so it cannot reach Windows files.
+
+services:
+  hermes-init:
+    image: localhost/hermes-agent:local
+    container_name: hermes-init
+    restart: "no"
+    user: "0:0"
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        mkdir -p /opt/data /workspace
+        # Same SELinux treatment as the hermes service (label=disable below); otherwise files created by a
+        # differently labelled container in an existing volume are unreadable here.
+        chown -R 10000:10000 /opt/data /workspace || echo "WARNING: chown reported errors; check ownership of the volumes"
+        if [ ! -s /opt/data/config.yaml ]; then
+          cp /opt/hermes-defaults/config.yaml /opt/data/config.yaml
+          chown 10000:10000 /opt/data/config.yaml
+          echo "Seeded Hermes config from the image."
+        else
+          echo "Existing Hermes config preserved (use scripts/Sync-Config.ps1 -Push to replace it)."
+        fi
+        echo "Named-volume initialization complete."
+    volumes:
+      - hermes-data:/opt/data
+      - hermes-workspace:/workspace
+    security_opt:
+      - no-new-privileges:true
+      - label=disable
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - DAC_READ_SEARCH
+      - FOWNER
+    networks:
+      - agent-net
+
+  hermes:
+    image: localhost/hermes-agent:local
+    build:
+      context: .
+      dockerfile: Dockerfile.hermes
+      args:
+        HERMES_BASE_IMAGE: ${HERMES_BASE_IMAGE:-${HERMES_IMAGE:-docker.io/nousresearch/hermes-agent:latest}}
+    container_name: hermes
+    restart: unless-stopped
+    command: ["gateway", "run"]
+    shm_size: "1gb"                 # Chromium (browser tools) needs shared memory
+    pids_limit: 512
+    mem_limit: 4g
+    cpus: 2.0
+    environment:
+      TZ: ${TZ:-America/Toronto}
+      FIRECRAWL_API_KEY: ${FIRECRAWL_API_KEY:-}
+      HERMES_HOME: /opt/data
+      # Run the app as the image's unprivileged user. The baked hook (02-socket-group.sh) gives it access to
+      # the Podman socket. Fallback if the socket still says "permission denied": set HERMES_UID=0 and
+      # HERMES_GID=0 in .env (less isolated).
+      HERMES_UID: ${HERMES_UID:-10000}
+      HERMES_GID: ${HERMES_GID:-10000}
+      HERMES_DASHBOARD: "1"
+      HERMES_DASHBOARD_HOST: "0.0.0.0"
+      HERMES_DASHBOARD_PORT: "9119"
+      HERMES_DASHBOARD_BASIC_AUTH_USERNAME: ${HERMES_DASHBOARD_BASIC_AUTH_USERNAME:?Set dashboard username in .env}
+      HERMES_DASHBOARD_BASIC_AUTH_PASSWORD: ${HERMES_DASHBOARD_BASIC_AUTH_PASSWORD:?Set dashboard password in .env}
+      HERMES_DASHBOARD_BASIC_AUTH_SECRET: ${HERMES_DASHBOARD_BASIC_AUTH_SECRET:?Set dashboard secret in .env}
+      API_SERVER_ENABLED: "true"
+      API_SERVER_HOST: "0.0.0.0"
+      API_SERVER_KEY: ${API_SERVER_KEY:?Set API key in .env}
+      # Referenced from config.yaml as ${VAR}
+      OBSIDIAN_API_KEY: ${OBSIDIAN_API_KEY:?Set Obsidian API key in .env}
+      FILES_MCP_KEY: ${FILES_MCP_KEY:?Set files/inbox MCP key in .env}
+      SEARXNG_URL: http://searxng:8080
+      # Point both the docker CLI and podman-remote at the mounted Podman socket
+      DOCKER_HOST: unix:///var/run/docker.sock
+      CONTAINER_HOST: unix:///var/run/docker.sock
+    ports:
+      - "127.0.0.1:9119:9119"
+      - "127.0.0.1:8642:8642"
+    volumes:
+      - hermes-data:/opt/data
+      - hermes-workspace:/workspace
+      # Path is inside the Podman VM (rootless user socket). Override with PODMAN_SOCKET in .env if uid != 1000.
+      - ${PODMAN_SOCKET:-/run/user/1000/podman/podman.sock}:/var/run/docker.sock
+    security_opt:
+      # The Podman VM is Fedora CoreOS with SELinux enforcing; a confined container cannot connect to the
+      # socket without this.
+      - label=disable
+    depends_on:
+      hermes-init:
+        condition: service_completed_successfully
+      searxng:
+        condition: service_healthy
+    networks:
+      - agent-net
+
+  host-fwd:
+    image: docker.io/alpine/socat:latest
+    container_name: hermes-host-fwd
+    network_mode: "service:hermes"
+    restart: unless-stopped
+    depends_on:
+      hermes:
+        condition: service_started
+        restart: true
+    entrypoint: ["sh", "-c"]
+    command:
+      - >
+        socat TCP-LISTEN:27124,fork,reuseaddr,bind=127.0.0.1 TCP:host.containers.internal:27124 &
+        socat TCP-LISTEN:8090,fork,reuseaddr,bind=127.0.0.1 TCP:host.containers.internal:8090 &
+        socat TCP-LISTEN:8091,fork,reuseaddr,bind=127.0.0.1 TCP:host.containers.internal:8091 &
+        wait
+
+  searxng:
+    image: localhost/hermes-searxng:local
+    build:
+      context: .
+      dockerfile: Dockerfile.searxng
+      args:
+        SEARXNG_BASE_IMAGE: ${SEARXNG_BASE_IMAGE:-${SEARXNG_IMAGE:-docker.io/searxng/searxng:latest}}
+    container_name: hermes-searxng
+    restart: unless-stopped
+    environment:
+      SEARXNG_SECRET: ${SEARXNG_SECRET:?Set SearXNG secret in .env}
+      SEARXNG_BASE_URL: http://searxng:8080/
+    expose:
+      - "8080"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/', timeout=5).read()"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+    mem_limit: 512m
+    cpus: 1.0
+    networks:
+      - agent-net
+
+volumes:
+  hermes-data:
+    name: hermes-data
+  hermes-workspace:
+    name: hermes-workspace
+
+networks:
+  agent-net:
+    name: hermes-agent-net
+    driver: bridge

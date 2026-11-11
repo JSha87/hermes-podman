@@ -1,0 +1,13 @@
+use_default_settings:
+  engines:
+    remove:
+      - ahmia      # Tor engines need a Tor proxy and only log errors
+      - torch
+server:
+  # secret_key comes from the SEARXNG_SECRET environment variable
+  limiter: false   # private instance on the compose network only
+  image_proxy: false
+search:
+  formats:
+    - html
+    - json         # Hermes needs the JSON API

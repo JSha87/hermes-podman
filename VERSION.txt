@@ -1,0 +1,5 @@
+Hermes Agent - isolated rootless Podman bundle (fixed 2026-11-10)
+Target: Windows 11 + Podman 6.x + Hyper-V + rootless engine
+Design: no Windows host shares; named-volume persistence; config, CA cert and socket hook baked into images;
+        Podman socket mounted only into the hermes container (docker terminal backend).
+Persistent root: O:\hermes\podman-machine   Backups: O:\hermes\backups

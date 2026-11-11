@@ -1,0 +1,12 @@
+.env
+.env.*
+!.env.example
+backups/
+config.live.yaml
+*.bak
+*.sha256
+.git/
+.gitignore
+README*
+VERSION.txt
+scripts/

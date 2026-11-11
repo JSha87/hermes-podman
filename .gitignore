@@ -1,0 +1,7 @@
+.env
+env-*.bak
+backups/
+*.tar
+*.tar.gz
+*.sha256
+config.live.yaml

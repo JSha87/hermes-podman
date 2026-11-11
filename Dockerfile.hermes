@@ -1,0 +1,22 @@
+# Derived Hermes image. Baked in: default config, Obsidian CA cert, Podman socket-group hook.
+# Runtime state stays in the hermes-data / hermes-workspace named volumes.
+ARG HERMES_BASE_IMAGE=docker.io/nousresearch/hermes-agent:latest
+FROM ${HERMES_BASE_IMAGE}
+
+USER 0:0
+
+# podman-remote provides the 'podman' CLI; also provide a 'docker' command if the base image has none
+# (Hermes' docker terminal backend shells out to 'docker'; both talk to the mounted Podman socket).
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends podman-remote && \
+    ln -sf /usr/bin/podman-remote /usr/bin/podman && \
+    (command -v docker >/dev/null 2>&1 || ln -s /usr/bin/podman-remote /usr/local/bin/docker) && \
+    rm -rf /var/lib/apt/lists/*
+
+RUN mkdir -p /opt/hermes-defaults/certs /etc/cont-init.d
+COPY --chown=0:0 --chmod=0444 config.yaml /opt/hermes-defaults/config.yaml
+COPY --chown=0:0 --chmod=0444 obsidian/obsidian-local-rest-api.crt /opt/hermes-defaults/certs/obsidian-local-rest-api.crt
+# Runs as root before privilege drop (Hermes issue #16703). Baked in (not bind-mounted) because the Podman VM
+# has no Windows folder shares. CRLF is stripped defensively: a CR in the shebang makes the hook fail silently.
+COPY --chown=0:0 --chmod=0755 02-socket-group.sh /etc/cont-init.d/02-socket-group.sh
+RUN sed -i 's/\r$//' /etc/cont-init.d/02-socket-group.sh
