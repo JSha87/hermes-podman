@@ -45,52 +45,54 @@ inbox MCP :8091                             │  spawned sandboxes via sock   �
 
 ## Prerequisites
 
+### Companion guide — do this first
+
+**Complete the "Podman on the O: Drive (Hyper-V, Rootless)" README through Step 10 before proceeding.** That guide leaves you with:
+
+- `podman.exe` at `O:\Podman\app` (on PATH)
+- `docker-compose.exe` at `O:\Podman\app` (on PATH)
+- Podman machine `podman-machine-default` running, rootless, Hyper-V, data on `O:`
+- Junction at `~/.local/share/containers/podman/machine` → `O:\Podman\machine` (required — `Preflight.ps1` enforces it)
+- Rootless user socket enabled in the VM
+
+Return here once those are in place.
+
 ### Software (Windows host)
 
-- **Podman Desktop or Podman CLI** — rootless, Hyper-V provider. Verify: `podman --version`.
+- **Podman CLI** — installed via the companion guide. Rootless, Hyper-V provider. Verify: `podman --version` and `podman info --format '{{.Host.Security.Rootless}}'` returns `true`.
+- **`podman system hyperv-prep`** — run once in an **Administrator** PowerShell if the companion guide has not already done it. Required before `podman machine init --provider hyperv` on a fresh Hyper-V host.
 - **PowerShell 7+** (`pwsh.exe`) — `$PSVersionTable.PSVersion.Major` must be ≥ 7.
-- **Standalone `docker-compose.exe`** — from Docker Desktop or the standalone release on PATH. `docker-compose version` must respond.
+- **Standalone `docker-compose.exe`** — installed by the companion guide (Step 10) to `O:\Podman\app\docker-compose.exe`, already on PATH. Verify: `docker-compose.exe version`.
 - **Ollama** running on the Windows host at `:11434`. Verify: `curl http://localhost:11434/api/version`.
 - **Obsidian** with the **Local REST API plugin** enabled, listening on `:27124` (HTTPS). Export the plugin's CA cert to `obsidian\obsidian-local-rest-api.crt`.
 - **files + inbox MCP servers** running on the Windows host at `:8090` / `:8091`. Any MCP-over-HTTP server works; the config expects MCP JSON-RPC over HTTP with a bearer token.
 
+> **Do not install Podman Desktop's MSI.** The installer creates its own machine (usually WSL-backed) that collides with `podman-machine-default`. Use only the portable binary from the companion guide, and only if you want the GUI.
+
 ### Disk layout
 
-All persistent Podman state goes to `O:\Podman\machine` via a **junction** from the default path. The scripts *enforce* this — `Preflight.ps1` will fail otherwise.
+The companion guide's junction enforces that Podman machine storage lives at `O:\Podman\machine`. The Hermes scripts verify this in `Assert-HermesStorageLocation`. Do **not** set `XDG_DATA_HOME` — the junction is the required method.
 
-```powershell
-# One-time: redirect Podman machine storage to O:
-podman machine stop 2>$null
+Hermes-specific paths:
 
-$src = "$env:USERPROFILE\.local\share\containers\podman\machine"
-$dst = 'O:\Podman\machine'
-New-Item -ItemType Directory -Force -Path (Split-Path $dst) | Out-Null
-
-if ((Test-Path $src) -and -not ((Get-Item $src -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-    Move-Item -LiteralPath $src -Destination $dst -Force
-} elseif (Test-Path $src) {
-    Remove-Item -LiteralPath $src -Force -Recurse
-}
-New-Item -ItemType Junction -Path $src -Target $dst | Out-Null
-Get-Item $src -Force | Select-Object FullName, LinkType, Target
-```
-
-Expected output: `LinkType = Junction`, `Target = O:\Podman\machine`.
+| Item | Location |
+|---|---|
+| Env file | `O:\hermes\.env` |
+| Backups | `O:\hermes\backups\` |
+| Podman machine data | `O:\Podman\machine` (via junction from Step 5 of companion) |
 
 ### Podman machine
 
-If you don't have one yet:
+If the companion guide left you without a machine, or you want to recreate one:
 
 ```powershell
-podman machine init --cpus 4 --memory 8192 --disk-size 100 podman-machine-default
+$env:TEMP = "O:\Temp"; $env:TMP = "O:\Temp"
+podman machine init --provider hyperv --cpus 4 --memory 8192 --disk-size 100 podman-machine-default
 podman machine start
-```
-
-Then **enable the rootless user socket** inside the VM (the `terminal.backend: docker` sandbox path needs it):
-
-```powershell
 podman machine ssh -- systemctl --user enable --now podman.socket
 ```
+
+`--memory 8192` is required — `docker-compose.yml` alone caps `hermes` at 4 GB and `searxng` at 512 MB, and image builds need headroom on top.
 
 Verify from Windows:
 
@@ -192,9 +194,10 @@ If anything FAILs, **stop and fix it**. The most common failures:
 
 | FAIL | Fix |
 |---|---|
-| `Podman machine disk is stored under O:\hermes` | Recreate the junction (see Prerequisites). |
+| `Podman machine disk is stored under O:\hermes` | Redo Step 5 of the companion guide (junction). Confirm `XDG_DATA_HOME` is unset. |
 | `Rootless Podman API socket exists in the VM` | `podman machine ssh -- systemctl --user enable --now podman.socket` |
 | `No Windows host directories are shared into the VM` (as FAIL) | Disable any folder shares in Podman Desktop. |
+| `podman: command not found` | Companion guide Step 3 (PATH). Open a new terminal. |
 
 ### 4. Build and start
 
@@ -465,6 +468,8 @@ Real symptoms from this exact stack, in order of frequency.
 | Sandbox image pull fails | Unqualified image name | Set `terminal.docker_image` to a fully-qualified ref; rootless Podman can't resolve short names without a TTY |
 | `⚠ install out of sync (pnpm: not installed or outdated)` | Upstream base image expects pnpm for a bundled artifact | Cosmetic. Ignore unless tool failures accompany it. |
 | `Dashboard: WARNING: Operation is not valid...` from `Status.ps1` | PowerShell `Invoke-WebRequest` quirk with `-MaximumRedirection 0` | Cosmetic. Dashboard is up if `HERMES_DASHBOARD_READY port=9119` appears in `podman logs hermes` |
+| `podman machine init` fails with Hyper-V permission error | `podman system hyperv-prep` was never run | In admin PowerShell: `podman system hyperv-prep` |
+| `podman machine init` says `podman-machine-default already exists` | A previous machine is registered in Hyper-V | `podman machine rm podman-machine-default --force` then retry |
 
 ### Verifying a fix
 
