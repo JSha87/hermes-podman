@@ -62,11 +62,14 @@ services:
       TZ: ${TZ:-America/Toronto}
       FIRECRAWL_API_KEY: ${FIRECRAWL_API_KEY:-}
       HERMES_HOME: /opt/data
-      # Run the app as the image's unprivileged user. The baked hook (02-socket-group.sh) gives it access to
-      # the Podman socket. Fallback if the socket still says "permission denied": set HERMES_UID=0 and
-      # HERMES_GID=0 in .env (less isolated).
-      HERMES_UID: ${HERMES_UID:-10000}
-      HERMES_GID: ${HERMES_GID:-10000}
+
+      # --- FIX: Run as root to safely access the socket ---
+      HERMES_UID: "0"
+      HERMES_GID: "0"
+
+      # --- FIX: Force Hermes to use the podman CLI ---
+      HERMES_DOCKER_BINARY: "podman"
+
       HERMES_DASHBOARD: "1"
       HERMES_DASHBOARD_HOST: "0.0.0.0"
       HERMES_DASHBOARD_PORT: "9119"
@@ -76,11 +79,9 @@ services:
       API_SERVER_ENABLED: "true"
       API_SERVER_HOST: "0.0.0.0"
       API_SERVER_KEY: ${API_SERVER_KEY:?Set API key in .env}
-      # Referenced from config.yaml as ${VAR}
       OBSIDIAN_API_KEY: ${OBSIDIAN_API_KEY:?Set Obsidian API key in .env}
       FILES_MCP_KEY: ${FILES_MCP_KEY:?Set files/inbox MCP key in .env}
       SEARXNG_URL: http://searxng:8080
-      # Point both the docker CLI and podman-remote at the mounted Podman socket
       DOCKER_HOST: unix:///var/run/docker.sock
       CONTAINER_HOST: unix:///var/run/docker.sock
     ports:

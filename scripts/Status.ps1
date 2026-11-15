@@ -3,7 +3,7 @@ $ErrorActionPreference = 'Stop'
 Set-Location (Split-Path -Parent $PSScriptRoot)
 . "$PSScriptRoot\_common.ps1"
 Assert-DeploymentPrerequisites
-Write-Host "Podman machine: rootless, storage under O:\hermes\podman-machine" -ForegroundColor Green
+Write-Host "Podman machine: rootless, storage junction -> O:\Podman\machine" -ForegroundColor Green
 Write-Host "`nContainers:"
 Invoke-Compose ps
 Write-Host "`nVolumes:"

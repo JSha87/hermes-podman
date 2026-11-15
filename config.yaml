@@ -42,6 +42,10 @@ database:
 runtime:
   nofile_soft_limit: 4096
 agent:
+  custom_instructions: |
+    - NEVER use local file system tools (Terminal, Search Files, etc.) to look for Obsidian notes.
+    - You do NOT have a local Obsidian vault mounted in this container.
+    - To read, write, or list Obsidian notes, you MUST use the `mcp__obsidian__*` tools.
   max_turns: 150
   personalities: {}
   reasoning_effort: medium
@@ -163,7 +167,7 @@ skills:
   creation_nudge_interval: 15
   disabled:
     - openhide
-    #- obsidian
+    - obsidian
   write_approval: true
   guard_agent_created: true
 plugins:
@@ -285,7 +289,7 @@ mcp_servers:
       OBSIDIAN_VERIFY_SSL: "true"
       NODE_EXTRA_CA_CERTS: "/opt/hermes-defaults/certs/obsidian-local-rest-api.crt"   # baked into the image
       OBSIDIAN_READ_ONLY: "false"
-      OBSIDIAN_READ_PATHS: "Ai Coding Stack/,Code/,K3S Production IAC/,Notes/,Clippings/"
+      #OBSIDIAN_READ_PATHS: "Ai Coding Stack/,Code/,K3S Production IAC/,Notes/,Clippings/"
       OBSIDIAN_WRITE_PATHS: "Inbox/"
     tools:
       include: [obsidian_get_note, obsidian_list_notes, obsidian_search_notes, obsidian_write_note, obsidian_append_to_note]
