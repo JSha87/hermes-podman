@@ -1,13 +1,15 @@
-# Hermes config for rootless Podman (ported from the known-good Docker Desktop config).
+# Hermes config for rootless Podman.
 # Seeded into the hermes-data volume by Initialize.ps1 only if absent; push later edits with
 #   .\scripts\Sync-Config.ps1 -Push
 # Host services (Ollama) use host.containers.internal. Obsidian/files/inbox MCP go through the
 # host-fwd sidecar on 127.0.0.1 (see docker-compose.yml) because they reject other Host headers.
+
 model:
   default: gpt-oss:20b
   provider: ollama-local
   base_url: http://host.containers.internal:11434/v1
   api_mode: chat_completions
+
 providers:
   ollama-local:
     api: http://host.containers.internal:11434/v1
@@ -27,9 +29,11 @@ providers:
       - gemma4:12b
       - mxbai-embed-large:latest
     name: Ollama
+
 tools:
   tool_search:
     enabled: off
+
 toolsets:
   - hermes-cli
   - web
@@ -37,10 +41,13 @@ toolsets:
   - mcp-files
   - mcp-obsidian
   - mcp-openspec
+
 database:
   journal_mode: wal
+
 runtime:
   nofile_soft_limit: 4096
+
 agent:
   custom_instructions: |
     - NEVER use local file system tools (Terminal, Search Files, etc.) to look for Obsidian notes.
@@ -52,6 +59,7 @@ agent:
   verbose: false
   disabled_toolsets:
     - connections
+
 terminal:
   backend: docker
   docker_persist_across_processes: false
@@ -66,13 +74,16 @@ terminal:
   container_persistent: false
   docker_mount_cwd_to_workspace: false
   lifetime_seconds: 300
+
 web:
   backend: searxng
   search_backend: searxng
   extract_backend: firecrawl
+
 browser:
   inactivity_timeout: 120
   cloud_provider: local
+
 tool_loop_guardrails:
   warnings_enabled: true
   hard_stop_enabled: true
@@ -84,6 +95,7 @@ tool_loop_guardrails:
     exact_failure: 3
     same_tool_failure: 5
     idempotent_no_progress: 3
+
 compression:
   enabled: true
   progress_notices: false
@@ -101,8 +113,10 @@ compression:
   codex_responses_native: false
   codex_responses_compact_threshold: 200000
   idle_compact_after_seconds: 0
+
 prompt_caching:
   cache_ttl: 5m
+
 auxiliary:
   vision:
     model: llama3.2-vision
@@ -114,7 +128,7 @@ auxiliary:
     provider: main
   memory_query_rewrite:
     provider: main
-    timeout: 30          # default is 8s, tight for a cold local model
+    timeout: 30
   background_review:
     provider: main
   skills_hub:
@@ -131,6 +145,7 @@ auxiliary:
     provider: main
   profile_describer:
     provider: main
+
 display:
   compact: false
   busy_input_mode: interrupt
@@ -144,6 +159,7 @@ display:
   cleanup_progress: false
   long_running_notifications: true
   tool_progress: all
+
 stt:
   enabled: true
   language: en
@@ -152,6 +168,7 @@ stt:
   openai:
     model: whisper-1
     language: ''
+
 memory:
   memory_enabled: true
   user_profile_enabled: true
@@ -161,8 +178,10 @@ memory:
   embedding_base_url: http://host.containers.internal:11434/v1
   embedding_model: mxbai-embed-large
   write_approval: true
+
 delegation:
   max_iterations: 250
+
 skills:
   creation_nudge_interval: 15
   disabled:
@@ -170,35 +189,45 @@ skills:
     - obsidian
   write_approval: true
   guard_agent_created: true
+
 plugins:
   enabled: []
   disabled: []
+
 kanban:
   review_dispatch: true
   auto_decompose: true
+
 code_execution:
   max_tool_calls: 50
   timeout: 300
+
 streaming:
   enabled: false
+
 onboarding:
   seen:
     tool_progress_prompt: true
     busy_input_prompt: true
     profile_build_offered: true
+
 telemetry:
   shared_metrics:
     enabled: false
     send: false
     offer_version: 2
+
 updates:
   pre_update_backup: false
   backup_keep: 5
   non_interactive_local_changes: stash
+
 computer_use:
   backend: cua
+
 _config_version: 52
 group_sessions_per_user: true
+
 known_builtin_toolsets:
   cli:
     - browser
@@ -228,6 +257,7 @@ known_builtin_toolsets:
     - web
     - x_search
     - yuanbao
+
 known_plugin_toolsets:
   cli:
     - a2a
@@ -237,6 +267,7 @@ known_plugin_toolsets:
     - homeassistant
   webhook:
     - homeassistant
+
 platform_toolsets:
   cli:
     - browser
@@ -271,13 +302,16 @@ platform_toolsets:
     - hermes-whatsapp
   yuanbao:
     - hermes-yuanbao
+
 session_reset:
   at_hour: 4
   idle_minutes: 1440
   mode: none
+
 nous:
   guest: false
-  keepalive_interval_seconds: 0   # no Nous auth keepalive thread
+  keepalive_interval_seconds: 0
+
 mcp_servers:
   obsidian:
     command: npx
@@ -285,11 +319,10 @@ mcp_servers:
     env:
       MCP_TRANSPORT_TYPE: stdio
       OBSIDIAN_API_KEY: "${OBSIDIAN_API_KEY}"
-      OBSIDIAN_BASE_URL: "https://127.0.0.1:27124"   # reached via the host-fwd sidecar (shares hermes netns)
+      OBSIDIAN_BASE_URL: "https://127.0.0.1:27124"
       OBSIDIAN_VERIFY_SSL: "true"
-      NODE_EXTRA_CA_CERTS: "/opt/hermes-defaults/certs/obsidian-local-rest-api.crt"   # baked into the image
+      NODE_EXTRA_CA_CERTS: "/opt/hermes-defaults/certs/obsidian-local-rest-api.crt"
       OBSIDIAN_READ_ONLY: "false"
-      #OBSIDIAN_READ_PATHS: "Ai Coding Stack/,Code/,K3S Production IAC/,Notes/,Clippings/"
       OBSIDIAN_WRITE_PATHS: "Inbox/"
     tools:
       include: [obsidian_get_note, obsidian_list_notes, obsidian_search_notes, obsidian_write_note, obsidian_append_to_note]
@@ -300,8 +333,9 @@ mcp_servers:
     trust: untrusted
     timeout: 30
     enabled: true
+
   files:
-    url: http://127.0.0.1:8090/mcp   # via host-fwd sidecar
+    url: http://127.0.0.1:8090/mcp
     headers:
       Authorization: Bearer ${FILES_MCP_KEY}
     tools:
@@ -313,10 +347,11 @@ mcp_servers:
     trust: untrusted
     timeout: 30
     enabled: true
+
   inbox:
-    url: http://127.0.0.1:8091/mcp   # via host-fwd sidecar
+    url: http://127.0.0.1:8091/mcp
     headers:
-      Authorization: Bearer ${FILES_MCP_KEY}   # check: should inbox have its own key?
+      Authorization: Bearer ${FILES_MCP_KEY}
     tools:
       include: [create, edit, list, read]
       resources: false
@@ -326,6 +361,7 @@ mcp_servers:
     trust: untrusted
     timeout: 30
     enabled: true
+
   openspec:
     command: openspec-mcp-server
     args: ["/home/shallcross/openspec"]
@@ -333,24 +369,29 @@ mcp_servers:
       enabled: false
     trust: untrusted
     timeout: 30
-    enabled: false   # binary not in image; needs a derived image + mounted project dir
+    enabled: false
     tools:
       include: [openspec_init, openspec_update, openspec_list, openspec_show, openspec_validate, openspec_archive, openspec_new_change, openspec_status, openspec_instructions, openspec_read_file, openspec_refresh_cache]
       resources: false
       prompts: false
+
 platforms:
   api_server:
     enabled: true
     extra:
       port: 8642
+
 _left_core_scoped:
   - homeassistant
 _left_core_installed:
   - homeassistant
+
 proxy:
   enabled: false
+
 dashboard:
   theme: default
+
 moa:
   presets:
     default:
@@ -373,18 +414,20 @@ moa:
   degraded_reference_policy: loud
   fanout: user_turn
   enabled: true
+
 approvals:
-  mode: manual               # 'smart' needs an auxiliary LLM (defaults to Nous, not configured here)
+  mode: manual
   timeout: 300
-  cron_mode: deny            # headless contexts: block dangerous commands instead of auto-approving
+  cron_mode: deny
   single_query_mode: deny
-  unattended_mode: deny      # api_server/webhook sessions
+  unattended_mode: deny
   mcp_reload_confirm: false
   destructive_slash_confirm: false
-  deny:                      # always blocked, even under /yolo (quote every pattern)
+  deny:
     - "git push --force*"
     - "*curl*|*sh*"
     - "*wget*|*sh*"
+
 security:
-  allow_private_urls: false  # keep SSRF guard on (blocks RFC1918/host.containers.internal for web tools)
+  allow_private_urls: false
   allow_lazy_installs: false

@@ -37,6 +37,11 @@ foreach ($key in $required) {
 }
 & icacls $script:HermesEnvFile /inheritance:r /grant:r "${env:USERNAME}:(R,W)" *> $null
 Invoke-Compose config --quiet
+
+Write-Host 'Ensure sandbox mount directories exist on the Podman VM...' -ForegroundColor Cyan
+& podman machine ssh -- sudo mkdir -p /opt/data/skills /opt/data/cache/documents /opt/data/cache/images /opt/data/cache/audio /opt/data/cache/videos /opt/data/cache/screenshots /opt/data/cache/web /opt/data/cache/delegation /opt/data/cache/spillover /opt/data/cache/generated /opt/data/images /opt/data/attachments /opt/data/composer-pastes
+& podman machine ssh -- sudo chmod -R 777 /opt/data
+
 Write-Host 'Building custom images (configuration is baked into images; no host bind mounts)...' -ForegroundColor Cyan
 if ($SkipPull) { Invoke-Compose build } else { Invoke-Compose build --pull }
 Write-Host 'Starting services...' -ForegroundColor Cyan

@@ -1,12 +1,5 @@
 name: hermes
 
-# Hermes + SearXNG on rootless Podman (Windows 11, Hyper-V machine).
-#  - State: named volumes only. Config, Obsidian CA cert and the socket-group hook are baked into the image.
-#  - host-fwd: socat sidecar sharing hermes' network namespace. The Obsidian cert is issued for 127.0.0.1 and
-#    the files/inbox MCP servers reject "Host: host.containers.internal", so MCP traffic goes via 127.0.0.1.
-#  - Podman socket is mounted for terminal.backend=docker (sandbox containers). That is full control of this
-#    rootless Podman user; the VM has no Windows folder shares, so it cannot reach Windows files.
-
 services:
   hermes-init:
     image: localhost/hermes-agent:local
@@ -17,8 +10,6 @@ services:
     command:
       - |
         mkdir -p /opt/data /workspace
-        # Same SELinux treatment as the hermes service (label=disable below); otherwise files created by a
-        # differently labelled container in an existing volume are unreadable here.
         chown -R 10000:10000 /opt/data /workspace || echo "WARNING: chown reported errors; check ownership of the volumes"
         if [ ! -s /opt/data/config.yaml ]; then
           cp /opt/hermes-defaults/config.yaml /opt/data/config.yaml
@@ -54,7 +45,7 @@ services:
     container_name: hermes
     restart: unless-stopped
     command: ["gateway", "run"]
-    shm_size: "1gb"                 # Chromium (browser tools) needs shared memory
+    shm_size: "1gb"
     pids_limit: 512
     mem_limit: 4g
     cpus: 2.0
@@ -62,14 +53,9 @@ services:
       TZ: ${TZ:-America/Toronto}
       FIRECRAWL_API_KEY: ${FIRECRAWL_API_KEY:-}
       HERMES_HOME: /opt/data
-
-      # --- FIX: Run as root to safely access the socket ---
       HERMES_UID: "0"
       HERMES_GID: "0"
-
-      # --- FIX: Force Hermes to use the podman CLI ---
       HERMES_DOCKER_BINARY: "podman"
-
       HERMES_DASHBOARD: "1"
       HERMES_DASHBOARD_HOST: "0.0.0.0"
       HERMES_DASHBOARD_PORT: "9119"
@@ -90,11 +76,8 @@ services:
     volumes:
       - hermes-data:/opt/data
       - hermes-workspace:/workspace
-      # Path is inside the Podman VM (rootless user socket). Override with PODMAN_SOCKET in .env if uid != 1000.
       - ${PODMAN_SOCKET:-/run/user/1000/podman/podman.sock}:/var/run/docker.sock
     security_opt:
-      # The Podman VM is Fedora CoreOS with SELinux enforcing; a confined container cannot connect to the
-      # socket without this.
       - label=disable
     depends_on:
       hermes-init:
