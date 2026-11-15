@@ -6,8 +6,8 @@ param(
     [switch]$KeepVolumes,
     [switch]$KeepImages,
     [switch]$SkipBackup,
-    [string]$BackupRoot = 'O:\hermes\backups',
-    [string]$EnvPath    = 'O:\hermes\.env'
+    [string]$BackupRoot = (Join-Path (Split-Path -Parent $PSScriptRoot) 'backups'),
+    [string]$EnvPath    = (Join-Path (Split-Path -Parent $PSScriptRoot) '.env')
 )
 
 $ErrorActionPreference = 'Stop'
@@ -128,7 +128,7 @@ if ($imgs) { $imgs } else { '  (none)' }
 
 Write-Host ''
 Log 'Next steps to rebuild cleanly'
-Write-Host '  1. Edit O:\hermes\.env — set a REAL FIRECRAWL key, or leave the var out entirely'
+Write-Host '  1. Edit .env — set a REAL FIRECRAWL key, or leave the var out entirely'
 Write-Host '  2. .\scripts\Initialize.ps1     (seeds config.yaml into the fresh volume)'
 Write-Host '  3. .\scripts\Update.ps1         (build + up)'
 Write-Host '  4. .\scripts\Sync-Config.ps1 -Push  (only if you edited config.yaml post-init)'

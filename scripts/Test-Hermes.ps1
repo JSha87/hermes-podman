@@ -9,7 +9,7 @@ $script:bad = 0
 $hermesName = Get-HermesContainer
 if (-not $hermesName) {
     Write-Host "[FAIL] no hermes container found (running or stopped)" -ForegroundColor Red
-    Write-Host "       Start the stack: podman compose --env-file O:\hermes\.env up -d" -ForegroundColor Red
+    Write-Host "       Start the stack: podman compose up -d" -ForegroundColor Red
     exit 1
 }
 if ($hermesName -ne 'hermes') {

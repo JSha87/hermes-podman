@@ -1,4 +1,4 @@
-[[]]# Hermes Agent on rootless Podman (Windows 11)
+# Hermes Agent on rootless Podman (Windows 11)
 
 Complete deployment of [Hermes Agent](https://github.com/nousresearch/hermes) + SearXNG on a rootless Podman machine (Hyper-V) with host-side MCP servers for Obsidian, files, and inbox.
 
@@ -56,9 +56,9 @@ inbox MCP :8091                             │  spawned sandboxes via sock   �
 
 Work from the repo root in a **PowerShell 7** prompt.
 
-### 1. Create `O:\hermes\.env`
+### 1. Create `.env`
 
-Copy `.env.example` to `O:\hermes\.env` and fill in **every** line below. `Initialize.ps1` refuses to proceed if any keys are missing or contain placeholders.
+Copy `.env.example` to `.env` in the **project root** (the same folder as `docker-compose.yml`) and fill in **every** line below. `Initialize.ps1` refuses to proceed if any keys are missing or contain placeholders.
 
 ```ini
 HERMES_DASHBOARD_BASIC_AUTH_USERNAME=admin
@@ -97,7 +97,7 @@ Expected: every line `[ OK ]`, except possibly WARN lines about CPU limits and S
 .\scripts\Initialize.ps1
 ```
 
-This script ensures `.env` is valid, builds the custom images, starts the stack, and waits for the dashboard.
+This script ensures `.env` is valid, builds the custom images, starts the stack, and waits for the dashboard. If `.env` is missing, it will automatically generate one from `.env.example` and prompt you to fill in the API keys.
 
 ### 5. Push `config.yaml` into the volume
 
@@ -196,7 +196,7 @@ mcp_servers:
 ### Backups
 ```powershell
 .\scripts\Backup.ps1                 # exports hermes-data + hermes-workspace
-.\scripts\Backup.ps1 -IncludeEnv     # also copies .env
+.\scripts\Backup.ps1 -IncludeEnv     # also copies .env (from project root)
 ```
 
 ### Never do this
@@ -215,25 +215,25 @@ Safe patterns:
 
 # For env-only changes:
 podman rm -f hermes-host-fwd
-podman compose --env-file O:\hermes\.env up -d --force-recreate hermes
+podman compose up -d --force-recreate hermes
 ```
 
 ---
 
 ## Troubleshooting
 
-| Symptom                                                                                              | Cause                                                                                        | Fix                                                                                                                                                             |     |                                                                        |
-| ---------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | --- | ---------------------------------------------------------------------- |
-| Agent uses `Search Files` / `Terminal` for Obsidian, returns `.bashrc`                               | `tool_search` is `auto`; small models skip discovery                                         | `tools.tool_search.enabled: off`, push, new session                                                                                                             |     |                                                                        |
-| `Web Extract` fails with 401                                                                         | `FIRECRAWL_API_KEY` is a placeholder                                                         | Update `.env`, recreate hermes                                                                                                                                  |     |                                                                        |
-| `Terminal` returns empty                                                                             | `terminal.docker_network: false`                                                             | Set to `true`, push, restart                                                                                                                                    |     |                                                                        |
-| `Invalid Host` from files/inbox                                                                      | host-fwd not running                                                                         | `podman ps`; if missing: `podman compose up -d`                                                                                                                 |     |                                                                        |
-| `Docker is not available` from `Terminal`                                                            | Podman socket not mounted or permission denied                                               | `podman logs hermes \| Select-String stage2-hook`; check `HERMES_UID=0` in `.env`                                                                               |     |                                                                        |
-| Socket `permission denied`                                                                           | SELinux label OR wrong UID                                                                   | Ensure `HERMES_UID=0` and `HERMES_GID=0` in `.env`                                                                                                              |     |                                                                        |
-| `hermes-init` exits 1 (chown permission denied)                                                      | Volume owned by wrong UID                                                                    | `podman run --rm --user 0:0 --security-opt label=disable -v hermes-data:/opt/data alpine:3.22 chown -R 10000:10000 /opt/data`                                   |     |                                                                        |
-| `Dashboard: WARNING: Operation is not valid...`                                                      | PowerShell quirk                                                                             | Cosmetic. Dashboard is up if `HERMES_DASHBOARD_READY` appears in logs                                                                                           |     |                                                                        |
-| `Terminal` fails instantly with "Docker is not available"                                            | The base image's built-in `docker` binary expects a real Docker daemon, not a Podman socket. | Ensure `Dockerfile.hermes` **forces** the symlink: `ln -sf /usr/bin/podman-remote /usr/local/bin/docker` (do not use the `                                      |     | ` conditional). Rebuild with `podman compose build --no-cache hermes`. |
-| `Error response from daemon: container ... has dependent containers which must be removed before it` | `hermes-host-fwd` shares the network namespace of `hermes` and blocks recreation.            | Run `podman rm -f hermes-host-fwd`, then `podman compose up -d --force-recreate hermes`. (Or just use `.\scripts\Update.ps1` which handles this automatically). |     |                                                                        |
+| Symptom | Cause | Fix |
+| :--- | :--- | :--- |
+| Agent uses `Search Files` / `Terminal` for Obsidian, returns `.bashrc` | `tool_search` is `auto`; small models skip discovery | `tools.tool_search.enabled: off`, push, new session |
+| `Web Extract` fails with 401 | `FIRECRAWL_API_KEY` is a placeholder | Update `.env`, recreate hermes |
+| `Terminal` returns empty | `terminal.docker_network: false` | Set to `true`, push, restart |
+| `Invalid Host` from files/inbox | host-fwd not running | `podman ps`; if missing: `podman compose up -d` |
+| `Docker is not available` from `Terminal` | Podman socket not mounted or permission denied | `podman logs hermes \| Select-String stage2-hook`; check `HERMES_UID=0` in `.env` |
+| Socket `permission denied` | SELinux label OR wrong UID | Ensure `HERMES_UID=0` and `HERMES_GID=0` in `.env` |
+| `hermes-init` exits 1 (chown permission denied) | Volume owned by wrong UID | `podman run --rm --user 0:0 --security-opt label=disable -v hermes-data:/opt/data alpine:3.22 chown -R 10000:10000 /opt/data` |
+| `Dashboard: WARNING: Operation is not valid...` | PowerShell quirk | Cosmetic. Dashboard is up if `HERMES_DASHBOARD_READY` appears in logs |
+| `Terminal` fails instantly with "Docker is not available" | The base image's built-in `docker` binary expects a real Docker daemon, not a Podman socket. | Ensure `Dockerfile.hermes` **forces** the symlink: `ln -sf /usr/bin/podman-remote /usr/local/bin/docker` (do not use the `\|\|` conditional). Rebuild with `podman compose build --no-cache hermes`. |
+| `Error response from daemon: container ... has dependent containers which must be removed before it` | `hermes-host-fwd` shares the network namespace of `hermes` and blocks recreation. | Run `podman rm -f hermes-host-fwd`, then `podman compose up -d --force-recreate hermes`. (Or just use `.\scripts\Update.ps1` which handles this automatically). |
 
 ### Verifying a fix
 ```powershell
@@ -256,7 +256,7 @@ Then open a **new** Hermes session.
 | `Sync-Config.ps1` | `-Pull`, `-Push` | Copy `config.yaml` between repo and volume |
 | `Status.ps1` | — | Containers, volumes, logs, dashboard check |
 | `Test-Hermes.ps1` | — | 11 checks: containers, SearXNG, socket, sandboxes, MCPs |
-| `Backup.ps1` | `-IncludeEnv` | Export volumes to `O:\hermes\backups\` |
+| `Backup.ps1` | `-IncludeEnv` | Export volumes to `.\backups\` (or custom destination) |
 | `Restore.ps1` | `-Volume`, `-Archive` | Import archive into volume |
 | `Stop.ps1` | `-Down` | Stop or down. Volumes always kept. |
 | `Teardown.ps1` | `-KeepVolumes` | Full teardown. |

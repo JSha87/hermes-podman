@@ -1,7 +1,6 @@
 # Shared helpers. No host-directory mounts are used by this project.
 $script:Alpine = 'docker.io/library/alpine:3.22'
-$script:HermesStorageRoot = 'O:\hermes'
-$script:HermesEnvFile = Join-Path $script:HermesStorageRoot '.env'
+$script:HermesEnvFile = Join-Path (Split-Path -Parent $PSScriptRoot) '.env'
 
 function Invoke-Podman {
     $errFile = (New-TemporaryFile).FullName
