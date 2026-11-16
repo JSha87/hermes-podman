@@ -189,7 +189,8 @@ skills:
   guard_agent_created: true
 
 plugins:
-  enabled: []
+  enabled:
+    - hermes-browser-extension
   disabled: []
 
 kanban:
