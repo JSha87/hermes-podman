@@ -65,6 +65,7 @@ services:
       API_SERVER_ENABLED: "true"
       API_SERVER_HOST: "0.0.0.0"
       API_SERVER_KEY: ${API_SERVER_KEY:?Set API key in .env}
+      API_SERVER_CORS_ORIGINS: ${API_SERVER_CORS_ORIGINS:-}
       OBSIDIAN_API_KEY: ${OBSIDIAN_API_KEY:?Set Obsidian API key in .env}
       FILES_MCP_KEY: ${FILES_MCP_KEY:?Set files/inbox MCP key in .env}
       SEARXNG_URL: http://searxng:8080

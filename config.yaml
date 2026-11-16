@@ -5,7 +5,7 @@
 # host-fwd sidecar on 127.0.0.1 (see docker-compose.yml) because they reject other Host headers.
 
 model:
-  default: gpt-oss:20b
+  default: qwen3.5:9b
   provider: ollama-local
   base_url: http://host.containers.internal:11434/v1
   api_mode: chat_completions
@@ -13,21 +13,19 @@ model:
 providers:
   ollama-local:
     api: http://host.containers.internal:11434/v1
-    default_model: hf.co/unsloth/Qwen3.6-35B-A3B-GGUF:UD-Q3_K_M
+    default_model: qwen3.5:9b
     models:
       - gpt-oss:20b
-      - llama3.2-vision:latest
-      - qwen2.5-coder:1.5b-base
-      - qwen2.5-coder:7b-base
+      - huihui_ai/gpt-oss-abliterated:20b-v2-q4_K_M
+      - hf.co/unsloth/Qwen3.8-27B-GGUF:UD-IQ4_XS
+      - hf.co/unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M
+      - qwen3.5:9b
       - qwen3:14b
-      - gemma4:26b-a4b-it-q4_K_M
-      - llama3.2:latest
-      - qwen2.5-coder:14b
-      - hf.co/google/gemma-4-12B-it-qat-q4_0-gguf:Q4_0
-      - nomic-embed-text:latest
       - huihui_ai/qwen3-abliterated:14b
+      - qwen2.5-coder:14b
       - gemma4:12b
-      - mxbai-embed-large:latest
+      - hf.co/google/gemma-4-12B-it-qat-q4_0-gguf:Q4_0
+      - llama3.2:latest
     name: Ollama
 
 tools:

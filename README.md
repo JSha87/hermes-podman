@@ -260,3 +260,50 @@ Then open a **new** Hermes session.
 | `Restore.ps1` | `-Volume`, `-Archive` | Import archive into volume |
 | `Stop.ps1` | `-Down` | Stop or down. Volumes always kept. |
 | `Teardown.ps1` | `-KeepVolumes` | Full teardown. |
+
+---
+## Hermes-browser-externsion Installation
+
+1. Edit `docker-compose.yml`. Under the `hermes` service's `environment:`, add:
+
+   ```yaml
+         API_SERVER_CORS_ORIGINS: ${API_SERVER_CORS_ORIGINS:-}
+   ```
+
+2. Build the extension:
+
+   ```powershell
+   git clone https://github.com/abundantbeing/hermes-browser-extension.git
+   cd hermes-browser-extension
+   npm install
+   npm run build
+   ```
+
+3. Load it in Brave. Go to `brave://extensions`, turn on **Developer mode**, click **Load unpacked**, and select the repo folder. Copy the **extension ID**.
+
+4. Add to `.env`:
+
+   ```
+   API_SERVER_CORS_ORIGINS=chrome-extension://<extension-id>
+   ```
+
+5. Apply:
+
+   ```powershell
+   podman compose up -d hermes
+   .\scripts\Sync-Config.ps1 -Push
+   podman compose restart hermes
+   ```
+
+6. Test the API:
+
+   ```powershell
+   curl.exe -s http://127.0.0.1:8642/v1/models -H "Authorization: Bearer <API_SERVER_KEY>"
+   ```
+
+7. In the extension settings, choose **Local** and enter:
+
+   - URL: `http://127.0.0.1:8642`
+   - Key: your `API_SERVER_KEY`
+
+If step 7 works but the extension can't connect, recheck the extension ID in `.env`, then run `podman compose up -d hermes` again.
