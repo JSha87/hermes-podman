@@ -20,8 +20,8 @@ if ($hermes) {
     Write-Warning 'No hermes container found (running or stopped).'
 }
 
-Write-Host "`nDashboard:"
-try { $r = Invoke-WebRequest -Uri 'http://127.0.0.1:9119' -MaximumRedirection 0 -SkipHttpErrorCheck -TimeoutSec 10; "HTTP $([int]$r.StatusCode)" } catch { Write-Warning $_.Exception.Message }
+Write-Host "`nHermes Web:"
+try { $r = Invoke-WebRequest -Uri 'http://127.0.0.1:9120' -SkipHttpErrorCheck -TimeoutSec 10; "HTTP $([int]$r.StatusCode)" } catch { Write-Warning $_.Exception.Message }
 
 if ($hermes) {
     Write-Host "`nObsidian key delivery (value not displayed):"

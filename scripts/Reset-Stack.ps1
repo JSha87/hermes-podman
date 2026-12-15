@@ -99,13 +99,13 @@ try {
     throw
 }
 
-Step 'Wait for Hermes dashboard (up to 120 s)'
+Step 'Wait for Hermes Web (up to 120 s)'
 $up = $false; $deadline = (Get-Date).AddSeconds(120)
 while ((Get-Date) -lt $deadline) {
-    try { $r = Invoke-WebRequest -Uri 'http://127.0.0.1:9119' -SkipHttpErrorCheck -MaximumRedirection 0 -TimeoutSec 5; if ([int]$r.StatusCode -in 200,301,302,401) { $up = $true; break } } catch {}
+    try { $r = Invoke-WebRequest -Uri 'http://127.0.0.1:9120' -SkipHttpErrorCheck -TimeoutSec 5; if ([int]$r.StatusCode -in 200,401) { $up = $true; break } } catch {}
     Start-Sleep -Seconds 3
 }
-if ($up) { Write-Host 'Dashboard responded.' -ForegroundColor Green } else { Write-Warning 'Dashboard did not respond in 120 s. Check: podman logs hermes --tail 100' }
+if ($up) { Write-Host 'Hermes Web responded.' -ForegroundColor Green } else { Write-Warning 'Hermes Web did not respond in 120 s. Check: podman logs hermes --tail 100' }
 
 if (-not $SkipSync) { Step 'Push config.yaml into the hermes-data volume'; & "$PSScriptRoot\Sync-Config.ps1" -Push }
 

@@ -55,17 +55,17 @@ Write-Host 'Starting services...' -ForegroundColor Cyan
 Remove-HostFwd
 Invoke-Compose up -d
 
-Write-Host 'Waiting for dashboard (up to 120 seconds)...'
+Write-Host 'Waiting for Hermes Web (up to 120 seconds)...'
 $deadline = (Get-Date).AddSeconds(120); $up = $false
 while ((Get-Date) -lt $deadline) {
-    try { $r = Invoke-WebRequest -Uri 'http://127.0.0.1:9119' -SkipHttpErrorCheck -MaximumRedirection 0 -TimeoutSec 5; if ([int]$r.StatusCode -in 200,301,302,401) { $up = $true; break } } catch {}
+    try { $r = Invoke-WebRequest -Uri 'http://127.0.0.1:9120' -SkipHttpErrorCheck -TimeoutSec 5; if ([int]$r.StatusCode -in 200,401) { $up = $true; break } } catch {}
     Start-Sleep -Seconds 3
 }
 if ($up) {
-    Write-Host 'Hermes dashboard responded.' -ForegroundColor Green
-    Write-Host 'Dashboard: http://localhost:9119'
+    Write-Host 'Hermes Web responded.' -ForegroundColor Green
+    Write-Host 'Hermes Web: http://localhost:9120'
     Write-Host 'API:       http://localhost:8642'
     Write-Host 'Credentials are in .env (project root); do not share that file.'
-} else { Write-Warning 'Dashboard did not respond within 120 seconds. Inspect: podman compose logs --tail 150 hermes' }
+} else { Write-Warning 'Hermes Web did not respond within 120 seconds. Inspect: podman compose logs --tail 150 hermes' }
 Write-Host 'If the Hermes volume already existed, push the new config: .\scripts\Sync-Config.ps1 -Push'
 Write-Host 'Run .\scripts\Status.ps1, then .\scripts\Test-Hermes.ps1 for tool/MCP connectivity checks.'
