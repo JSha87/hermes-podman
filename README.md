@@ -1,4 +1,3 @@
-```markdown
 # Hermes Agent on Rootless Podman (Windows 11)
 
 Production deployment guide for running [Hermes Agent](https://github.com/NousResearch/hermes-agent) and SearXNG inside an isolated, rootless Podman virtual machine (Hyper-V) on Windows 11, backed by a host-native Ollama service for GPU-accelerated inference and optional MCP integrations for Obsidian and local file/inbox services.
@@ -46,7 +45,6 @@ flowchart LR
     HostFwd -->|Relay| Obsidian
     HostFwd -->|Relay| FilesMCP
     HostFwd -->|Relay| InboxMCP
-
 ```
 
 * **`host-fwd` Sidecar:** Shares `hermes`'s network namespace and relays `127.0.0.1` traffic to the Windows host. This preserves the `127.0.0.1` `Host` header required by the Obsidian self-signed certificate and the local `files`/`inbox` MCP servers.
@@ -570,7 +568,5 @@ podman tag localhost/hermes-agent:local localhost/hermes-agent:previous
 | `Restore.ps1` | `-Volume`, `-Archive`, `-Force` | Restores a volume from a backup archive |
 | `Stop.ps1` | `-Down` | Stops containers or removes them while keeping persistent volumes |
 | `Teardown.ps1` | `-DryRun`, `-Force`, `-KeepVolumes`, `-KeepImages`, `-SkipBackup` | **Destructive.** Removes containers, networks, VM cache directories, images, and volumes (unless `-KeepVolumes` is passed) |
-
-```
 
 ```
