@@ -1,100 +1,137 @@
-# Hermes Agent on rootless Podman (Windows 11)
+```markdown
+# Hermes Agent on Rootless Podman (Windows 11)
 
-Runs [Hermes Agent](https://github.com/NousResearch/hermes-agent) and SearXNG in a rootless Podman machine (Hyper-V), with a local model served by Ollama on Windows and optional MCP servers for Obsidian and files.
+Production deployment guide for running [Hermes Agent](https://github.com/NousResearch/hermes-agent) and SearXNG inside an isolated, rootless Podman virtual machine (Hyper-V) on Windows 11, backed by a host-native Ollama service for GPU-accelerated inference and optional MCP integrations for Obsidian and local file/inbox services.
 
-| What | Address (this PC only) |
-|---|---|
-| Hermes Web (browser UI) | `http://127.0.0.1:9120` |
-| Hermes API (browser extension, other clients) | `http://127.0.0.1:8642` |
+| Component | Local Endpoint | Purpose |
+| :--- | :--- | :--- |
+| **Hermes Web** | `http://127.0.0.1:9120` | Browser-based chat and management interface |
+| **Hermes API** | `http://127.0.0.1:8642` | REST/OpenAI-compatible API for browser extensions and external clients |
 
-Data lives in the named volumes `hermes-data` and `hermes-workspace`. Config, the Obsidian certificate and the socket-group hook are baked into the images.
+Persistent state is stored in the named Podman volumes `hermes-data` and `hermes-workspace`. Base configuration, the Obsidian TLS certificate, and the container socket-group hook are baked into the custom container images.
 
-```text
-Windows host                         Podman VM (rootless, Hyper-V)
-Ollama        :11434  <───────────   hermes  :9120 / :8642  ──> searxng :8080
-Obsidian REST :27124  <── host-fwd   (shares hermes' network,
-files MCP     :8090   <── host-fwd    relays 127.0.0.1 to Windows)
-inbox MCP     :8091   <── host-fwd   sandboxes started through the Podman socket
+## Architecture
+
+```mermaid
+flowchart LR
+    subgraph Host["Windows 11 Host (127.0.0.1)"]
+        direction TB
+        Browser["Browser UI / Extension"]
+        Ollama["Ollama Service<br/>:11434 (GPU)"]
+        Obsidian["Obsidian Local REST API<br/>:27124 (HTTPS)"]
+        FilesMCP["Files MCP Server<br/>:8090"]
+        InboxMCP["Inbox MCP Server<br/>:8091"]
+    end
+
+    subgraph VM["Podman VM (Hyper-V, Rootless)"]
+        direction TB
+        subgraph Net["hermes-agent-net"]
+            Hermes["hermes<br/>Web :9120 | API :8642"]
+            HostFwd["host-fwd (socat)<br/>Shared network namespace"]
+            SearXNG["searxng<br/>:8080"]
+        end
+        PodmanSock[("Podman Socket<br/>(Rootless)")]
+        Sandboxes["Ephemeral Sandbox<br/>Containers"]
+        Volumes[("Named Volumes<br/>hermes-data<br/>hermes-workspace")]
+
+        Hermes <-->|127.0.0.1| HostFwd
+        Hermes -->|Search| SearXNG
+        Hermes <--> Volumes
+        Hermes -->|Spawn / Manage| PodmanSock
+        PodmanSock --> Sandboxes
+    end
+
+    Browser -->|HTTP| Hermes
+    Hermes -->|host.containers.internal| Ollama
+    HostFwd -->|Relay| Obsidian
+    HostFwd -->|Relay| FilesMCP
+    HostFwd -->|Relay| InboxMCP
+
 ```
 
-`host-fwd` exists because the Obsidian certificate is issued for `127.0.0.1` and the files/inbox servers reject other `Host` headers.
+* **`host-fwd` Sidecar:** Shares `hermes`'s network namespace and relays `127.0.0.1` traffic to the Windows host. This preserves the `127.0.0.1` `Host` header required by the Obsidian self-signed certificate and the local `files`/`inbox` MCP servers.
+* **Security Notice:** The `hermes` container has access to the rootless Podman socket to orchestrate ephemeral code-execution sandboxes. Treat any authenticated Hermes user or agent session as having control over the Podman VM, and keep all published ports strictly bound to `127.0.0.1`.
 
-> **Security:** the `hermes` container can use the Podman socket, so treat a signed-in user (or the agent) as able to control the Podman VM. Keep the ports bound to `127.0.0.1`.
+## Table of Contents
 
-## Contents
-
-1. [Requirements](#requirements)
-2. [Prerequisite 1: Ollama](#prerequisite-1-ollama)
-3. [Prerequisite 2: Podman](#prerequisite-2-podman)
-4. [Install Hermes](#install-hermes)
-5. [Browser extension (optional)](#browser-extension-optional)
-6. [Day-to-day operations](#day-to-day-operations)
-7. [Troubleshooting](#troubleshooting)
-8. [Scripts reference](#scripts-reference)
+1. [System Requirements](https://www.google.com/search?q=%23system-requirements)
+2. [Prerequisite 1: Ollama (Windows Host)](https://www.google.com/search?q=%23prerequisite-1-ollama-windows-host)
+3. [Prerequisite 2: Podman (Hyper-V)](https://www.google.com/search?q=%23prerequisite-2-podman-hyper-v)
+4. [Deploy Hermes Agent](https://www.google.com/search?q=%23deploy-hermes-agent)
+5. [Browser Extension (Optional)](https://www.google.com/search?q=%23browser-extension-optional)
+6. [Day-to-Day Operations](https://www.google.com/search?q=%23day-to-day-operations)
+7. [Troubleshooting](https://www.google.com/search?q=%23troubleshooting)
+8. [Scripts Reference](https://www.google.com/search?q=%23scripts-reference)
 
 ---
 
-## Requirements
+## System Requirements
 
-- Windows 11 edition with Hyper-V (Pro, Enterprise or Education), virtualization enabled in BIOS
-- An administrator account
-- A local NTFS drive with room for models, images and the VM (the VM disk below can grow to 100 GB)
-- [PowerShell 7+](https://github.com/PowerShell/PowerShell) (`pwsh`), Git, and [NSSM](https://nssm.cc) on `PATH`
-- A GPU is recommended. 16 GB of VRAM is a comfortable size for 9B to 20B models
+* **OS:** Windows 11 Pro, Enterprise, or Education with Hyper-V and hardware virtualization enabled in BIOS/UEFI.
+* **Privileges:** Local Administrator access for initial service and Hyper-V configuration.
+* **Storage:** Local NTFS volume with at least 100 GB free for LLM weights, container images, and the Podman VM disk.
+* **Tooling:** [PowerShell 7+](https://github.com/PowerShell/PowerShell) (`pwsh`), Git, and [NSSM](https://nssm.cc) available on `PATH`.
+* **Hardware:** Discrete GPU recommended (16 GB+ VRAM is ideal for 9B–20B parameter models).
 
-### Choose your folders (do this first)
+### Configure Storage Paths
 
-Pick any local, non-removable drive. Change the two paths below, run once, then **open a new terminal**. Every later command uses these variables.
+Select local, non-removable directories without spaces for Ollama and Podman, set the user environment variables below, and **open a new terminal** before proceeding:
 
 ```powershell
 [Environment]::SetEnvironmentVariable('OLLAMA_ROOT', 'C:\AI\ollama', 'User')
 [Environment]::SetEnvironmentVariable('PODMAN_ROOT', 'C:\AI\podman', 'User')
+
 ```
 
-Avoid spaces in these paths. Optionally set `HERMES_BACKUP_DIR` the same way (default: `backups\` in the repo).
+*(Optional)* Set `HERMES_BACKUP_DIR` to customize where volume backups are written (defaults to `backups\` in the repository root).
 
 ---
 
-## Prerequisite 1: Ollama
+## Prerequisite 1: Ollama (Windows Host)
 
-Ollama runs on Windows as a service, so it can use your GPU directly.
+Running Ollama natively as a Windows service gives models direct access to host GPU acceleration.
 
-### 1.1 Download and extract (normal PowerShell)
+### 1.1 Download and Extract (Standard PowerShell)
 
-Every GPU type needs the base zip. **AMD GPUs** also need the ROCm zip, extracted into the same folder.
+All systems require the base Windows archive. **AMD GPUs** also require the ROCm archive extracted into the same directory:
 
 ```powershell
 New-Item -ItemType Directory -Force $env:OLLAMA_ROOT | Out-Null
-cd $env:TEMP
-$rel = 'https://github.com/ollama/ollama/releases/latest/download'
+Set-Location $env:TEMP
+$rel = '[https://github.com/ollama/ollama/releases/latest/download](https://github.com/ollama/ollama/releases/latest/download)'
+
 curl.exe -L -O "$rel/ollama-windows-amd64.zip"
 Expand-Archive .\ollama-windows-amd64.zip -DestinationPath $env:OLLAMA_ROOT -Force
 
-# AMD only
+# AMD GPUs only
 curl.exe -L -O "$rel/ollama-windows-amd64-rocm.zip"
 Expand-Archive .\ollama-windows-amd64-rocm.zip -DestinationPath $env:OLLAMA_ROOT -Force
+
 ```
 
-Add it to your `PATH`, then open a new terminal:
+Add `OLLAMA_ROOT` to your user `PATH`, then open a new terminal:
 
 ```powershell
-$p = [Environment]::GetEnvironmentVariable('Path','User')
+$p = [Environment]::GetEnvironmentVariable('Path', 'User')
 [Environment]::SetEnvironmentVariable('Path', "$env:OLLAMA_ROOT;$p", 'User')
+
 ```
 
-### 1.2 Stop other copies
+### 1.2 Ensure Port 11434 Is Free
 
-Quit any Ollama tray app or `ollama serve` window. If you run Ollama inside WSL, `wsl --shutdown`. This should print nothing:
+Close any Ollama desktop tray instances or standalone `ollama serve` processes. If Ollama was previously installed in WSL, run `wsl --shutdown`. Verify nothing is bound to port `11434`:
 
 ```powershell
 netstat -ano | findstr :11434
+
 ```
 
-### 1.3 Create the service (elevated PowerShell)
+### 1.3 Register the Windows Service (Elevated PowerShell)
 
 ```powershell
 $o = $env:OLLAMA_ROOT
 New-Item -ItemType Directory -Force "$o\logs" | Out-Null
+
 nssm install Ollama "$o\ollama.exe" serve
 nssm set Ollama AppDirectory $o
 nssm set Ollama AppEnvironmentExtra "OLLAMA_MODELS=$o\models" "OLLAMA_HOST=127.0.0.1:11434" "OLLAMA_CONTEXT_LENGTH=32768" "OLLAMA_ORIGINS=*"
@@ -105,47 +142,52 @@ nssm set Ollama AppRotateOnline 1
 nssm set Ollama AppRotateBytes 10485760
 nssm set Ollama Start SERVICE_DELAYED_AUTO_START
 nssm start Ollama
+
 ```
 
-`OLLAMA_ORIGINS=*` lets browser clients connect, including web pages you visit. Narrow it to specific origins if you don't need that. Keep `OLLAMA_HOST` on `127.0.0.1`.
+> **Note:** `OLLAMA_ORIGINS=*` allows browser extensions and local web clients to query Ollama directly. Restrict this value to specific origins if external browser access is not needed, and keep `OLLAMA_HOST` bound to `127.0.0.1`.
 
-### 1.4 Verify the GPU is used
+### 1.4 Verify GPU Offloading
 
 ```powershell
 nssm status Ollama
-curl.exe http://127.0.0.1:11434/api/version
+curl.exe [http://127.0.0.1:11434/api/version](http://127.0.0.1:11434/api/version)
 Select-String "$env:OLLAMA_ROOT\logs\service.log" -Pattern 'inference compute|library='
+
 ```
 
-The log should name your GPU library (for example `ROCm` or `CUDA`), not only `cpu`. If an AMD card shows CPU, check `Test-Path "$env:OLLAMA_ROOT\lib\ollama\rocm"`. If the files are there, run the service as your own account (elevated):
+Confirm the log reports your GPU backend (`CUDA` or `ROCm`) rather than `cpu`. If an AMD GPU falls back to CPU despite `$env:OLLAMA_ROOT\lib\ollama\rocm` existing, configure the service to run under your Windows user account (elevated PowerShell):
 
 ```powershell
-nssm set Ollama ObjectName ".\$env:USERNAME" "<your Windows password>"
+nssm set Ollama ObjectName ".\$env:USERNAME" "<your-windows-password>"
 nssm restart Ollama
+
 ```
 
-### 1.5 Pull the models
+### 1.5 Pull Required Models
 
 ```powershell
-ollama pull qwen3.5:9b          # default chat model in config.yaml
-ollama pull llama3.2-vision     # vision
-ollama pull mxbai-embed-large   # memory embeddings
+ollama pull qwen3.5:9b          # Default chat model configured in config.yaml
+ollama pull llama3.2-vision     # Vision model
+ollama pull mxbai-embed-large   # Embedding model for long-term memory
+
 ```
 
-The other entries under `providers.ollama-local.models` in `config.yaml` are optional.
+Additional models listed under `providers.ollama-local.models` in `config.yaml` are optional.
 
-### 1.6 Updating Ollama (elevated)
+### 1.6 Updating Ollama (Elevated PowerShell)
 
 ```powershell
 nssm stop Ollama
-Remove-Item "$env:OLLAMA_ROOT\lib" -Recurse -Force   # models and logs are kept
-# repeat the download and extract commands from 1.1
+Remove-Item "$env:OLLAMA_ROOT\lib" -Recurse -Force   # Preserves models and logs
+# Repeat the download and extraction commands from Step 1.1
 nssm start Ollama
+
 ```
 
-### 1.7 Updating models
+### 1.7 Updating Pulled Models
 
-Save as `Update-OllamaModels.ps1`:
+Save the following snippet as `Update-OllamaModels.ps1`:
 
 ```powershell
 $models = ollama list | Select-Object -Skip 1 | ForEach-Object { ($_ -split '\s+')[0] }
@@ -155,67 +197,75 @@ foreach ($m in $models) {
     if ($LASTEXITCODE -ne 0) { $failed += $m }
 }
 if ($failed) { Write-Host "Failed: $($failed -join ', ')" -ForegroundColor Red }
+
 ```
 
-Models you created from a Modelfile will show as failed. That is expected.
+*(Custom models built locally from a `Modelfile` will report as failed during `ollama pull`; this is expected.)*
 
 ---
 
-## Prerequisite 2: Podman
+## Prerequisite 2: Podman (Hyper-V)
 
-Podman CLI, machine data, config and temp files all go under `PODMAN_ROOT`. Hyper-V's own stores stay where Windows put them. Uninstall any existing Podman or Podman Desktop first, and don't install Podman Desktop afterwards.
+All Podman binaries, VM images, configuration files, and temporary directories are isolated under `PODMAN_ROOT`. Uninstall any existing Podman or Podman Desktop installations before starting, and do not install Podman Desktop afterward.
 
-### 2.1 Extract the CLI (elevated PowerShell)
+### 2.1 Extract Podman Binaries (Elevated PowerShell)
 
-Since Podman 5.7 the MSI ignores `INSTALLDIR`, so extract it instead. Download `podman-installer-windows-amd64.msi` from the [releases page](https://github.com/containers/podman/releases) to your Downloads folder.
+Because Podman 5.7+ ignores `INSTALLDIR` during standard MSI installs, perform an administrative extraction of `podman-installer-windows-amd64.msi` from the [Podman Releases](https://github.com/containers/podman/releases) page:
 
 ```powershell
 $app = "$env:PODMAN_ROOT\app"
 Start-Process msiexec -Wait -ArgumentList "/a `"$HOME\Downloads\podman-installer-windows-amd64.msi`" /qb TARGETDIR=`"$app`""
 Move-Item "$app\PFiles64\Podman\*" $app -Force
 Remove-Item "$app\PFiles64" -Recurse -Force
-'podman.exe','gvproxy.exe','win-sshproxy.exe' | ForEach-Object { "$_ : $(Test-Path "$app\$_")" }
+
+'podman.exe', 'gvproxy.exe', 'win-sshproxy.exe' | ForEach-Object { "$_ : $(Test-Path "$app\$_")" }
+
 ```
 
-All three should print `True`.
+All three binaries must report `True`.
 
-### 2.2 PATH and registry (new, non-admin terminal)
+### 2.2 Configure `PATH` and Registry (Standard PowerShell)
 
 ```powershell
 $t = "$env:PODMAN_ROOT\app"
-$p = [Environment]::GetEnvironmentVariable('Path','User') -split ';' | Where-Object { $_ -and $_ -ne $t -and $_ -notlike '*\Programs\Podman*' -and $_ -notlike '*\RedHat\Podman*' }
+$p = [Environment]::GetEnvironmentVariable('Path', 'User') -split ';' |
+    Where-Object { $_ -and $_ -ne $t -and $_ -notlike '*\Programs\Podman*' -and $_ -notlike '*\RedHat\Podman*' }
 [Environment]::SetEnvironmentVariable('Path', ((@($t) + $p) -join ';'), 'User')
+
 New-Item -Path 'HKCU:\SOFTWARE\Podman' -Force | Out-Null
 Set-ItemProperty -Path 'HKCU:\SOFTWARE\Podman' -Name '(Default)' -Value $t
+
 ```
 
-In another new terminal, `where.exe podman` should return the copy under `PODMAN_ROOT`.
+Open a new terminal and verify `where.exe podman` resolves to `$env:PODMAN_ROOT\app\podman.exe`.
 
-### 2.3 Environment and provider config
+### 2.3 Configure Provider and Environment Variables
 
 ```powershell
 New-Item -ItemType Directory -Force "$env:PODMAN_ROOT\config", "$env:PODMAN_ROOT\temp" | Out-Null
 [Environment]::SetEnvironmentVariable('XDG_CONFIG_HOME', "$env:PODMAN_ROOT\config", 'User')
 [Environment]::SetEnvironmentVariable('CONTAINERS_MACHINE_PROVIDER', 'hyperv', 'User')
-[Environment]::SetEnvironmentVariable('XDG_DATA_HOME', $null, 'User')   # must be unset for the junction
+[Environment]::SetEnvironmentVariable('XDG_DATA_HOME', $null, 'User')   # Must remain unset for the junction
 
-# No BOM, and no Windows folders shared into the VM
+# Write UTF-8 (no BOM) config disabling automatic host volume mounts
 $toml = "[machine]`nprovider = `"hyperv`"`nvolumes = []`n"
 $u8 = New-Object System.Text.UTF8Encoding($false)
 New-Item -ItemType Directory -Force "$env:APPDATA\containers\containers.conf.d" | Out-Null
 [IO.File]::WriteAllText("$env:APPDATA\containers\containers.conf", $toml, $u8)
 [IO.File]::WriteAllText("$env:APPDATA\containers\containers.conf.d\99-podman-machine-provider.conf", $toml, $u8)
+
 ```
 
-This overwrites an existing `containers.conf`, and `XDG_CONFIG_HOME` also affects other tools that read it. In a new terminal, confirm:
+Open a new terminal and confirm the variables are active:
 
 ```powershell
-$env:XDG_CONFIG_HOME; $env:CONTAINERS_MACHINE_PROVIDER; $env:XDG_DATA_HOME   # path, hyperv, empty
+$env:XDG_CONFIG_HOME; $env:CONTAINERS_MACHINE_PROVIDER; $env:XDG_DATA_HOME
+
 ```
 
-### 2.4 Junction for machine data
+### 2.4 Create Machine Storage Junction
 
-> **Warning:** this deletes anything already in the default machine folder, including existing Podman machines.
+> **Warning:** This removes any existing data in `%USERPROFILE%\.local\share\containers\podman\machine`, including prior Podman VMs.
 
 ```powershell
 New-Item -ItemType Directory -Force "$env:PODMAN_ROOT\machine" | Out-Null
@@ -228,18 +278,20 @@ New-Item -ItemType Directory -Force (Split-Path $link) | Out-Null
 New-Item -ItemType Junction -Path $link -Target "$env:PODMAN_ROOT\machine"
 Get-Item $link | Select-Object LinkType, Target
 
-# Podman 6.x fails to pull if these are missing
+# Required cache directories for Podman 6.x image pulls
 "$env:PODMAN_ROOT\machine\hyperv\cache", "$env:PODMAN_ROOT\config\containers\podman\machine\hyperv", "$env:PODMAN_ROOT\temp\podman" |
     ForEach-Object { New-Item -ItemType Directory -Force $_ | Out-Null }
+
 ```
 
-### 2.5 Hyper-V prep (elevated, once)
+### 2.5 Prepare Hyper-V Permissions (Elevated PowerShell, Once)
 
 ```powershell
 podman system hyperv-prep
+
 ```
 
-If that reports `unrecognized command`:
+If `hyperv-prep` is not recognized by your Podman build, configure the group membership and guest communication registry keys manually:
 
 ```powershell
 net localgroup "Hyper-V Administrators" "$env:USERNAME" /add
@@ -251,231 +303,274 @@ foreach ($i in 0..1) {
         Set-ItemProperty -Path $key -Name ServiceName -Value Podman -Type String
     }
 }
+
 ```
 
-**Sign out of Windows and back in.**
+**Sign out of Windows and sign back in** so group membership changes take effect.
 
-### 2.6 Create and start the machine
+### 2.6 Initialize and Start the Podman Machine
 
 ```powershell
-$env:TEMP = "$env:PODMAN_ROOT\temp"; $env:TMP = $env:TEMP   # this session only
+$env:TEMP = "$env:PODMAN_ROOT\temp"; $env:TMP = $env:TEMP
 podman machine init --cpus 4 --memory 8192 --disk-size 100 podman-machine-default
 podman machine start
-podman machine ssh -- findmnt -rn -t 9p -o TARGET,SOURCE    # should print nothing
-podman machine list --format "{{.Name}} {{.VMType}}"         # hyperv
+podman machine ssh -- findmnt -rn -t 9p -o TARGET,SOURCE    # Must return empty (no host mounts)
+podman machine list --format "{{.Name}} {{.VMType}}"         # Expected: podman-machine-default hyperv
+
 ```
 
-### 2.7 Verify rootless and enable the socket
+### 2.7 Verify Rootless Mode and Enable Podman Socket
 
 ```powershell
-podman info --format '{{.Host.Security.Rootless}}'          # true
+podman info --format '{{.Host.Security.Rootless}}'          # Expected: true
 podman machine ssh -- systemctl --user enable --now podman.socket
+
 ```
 
-### 2.8 Docker Compose V2
+### 2.8 Install Docker Compose V2
 
 ```powershell
-Start-BitsTransfer -Source 'https://github.com/docker/compose/releases/download/v2.38.2/docker-compose-windows-x86_64.exe' -Destination "$env:PODMAN_ROOT\app\docker-compose.exe"
+Start-BitsTransfer -Source '[https://github.com/docker/compose/releases/download/v2.38.2/docker-compose-windows-x86_64.exe](https://github.com/docker/compose/releases/download/v2.38.2/docker-compose-windows-x86_64.exe)' -Destination "$env:PODMAN_ROOT\app\docker-compose.exe"
 docker-compose.exe version
+
 ```
 
-### 2.9 lazydocker (optional terminal UI)
+### 2.9 Install lazydocker (Optional)
 
 ```powershell
 winget install --id JesseDuffield.Lazydocker -e
+
 ```
 
-If it can't connect, get the pipe with `podman machine inspect --format '{{.ConnectionInfo.PodmanPipe.Path}}'`, then:
+If `lazydocker` cannot detect the socket automatically, retrieve the named pipe path with `podman machine inspect --format '{{.ConnectionInfo.PodmanPipe.Path}}'` and set `DOCKER_HOST`:
 
 ```powershell
 [Environment]::SetEnvironmentVariable('DOCKER_HOST', 'npipe:////./pipe/podman-machine-default', 'User')
+
 ```
 
 ---
 
-## Install Hermes
+## Deploy Hermes Agent
 
-Clone this repository anywhere, and run the following from its root in PowerShell 7.
+Clone this repository to a local directory and execute all commands below from the repository root in PowerShell 7:
 
 ```text
 docker-compose.yml   Dockerfile.hermes   Dockerfile.searxng   config.yaml
 .env.example         02-socket-group.sh
 obsidian\obsidian-local-rest-api.crt     searxng\settings.yml
 scripts\*.ps1        scripts\start-machine.bat
+
 ```
 
-If Windows blocks the scripts: `Get-ChildItem .\scripts\*.ps1 | Unblock-File`.
+If Windows blocks downloaded scripts, unblock them first:
 
-### 1. Create `.env`
+```powershell
+Get-ChildItem .\scripts\*.ps1 | Unblock-File
+
+```
+
+### 1. Create and Populate `.env`
 
 ```powershell
 Copy-Item .env.example .env
+
 ```
 
-| Key | Value |
-|---|---|
-| `HERMES_DASHBOARD_BASIC_AUTH_USERNAME` | your Hermes Web login name |
-| `HERMES_DASHBOARD_BASIC_AUTH_PASSWORD` | a strong password |
-| `HERMES_DASHBOARD_BASIC_AUTH_SECRET` | random hex |
-| `API_SERVER_KEY` | random hex |
-| `SEARXNG_SECRET` | random hex |
-| `OBSIDIAN_API_KEY` | from Obsidian's Local REST API plugin |
-| `FILES_MCP_KEY` | bearer token of your files/inbox servers |
-| `API_SERVER_CORS_ORIGINS` | empty unless you use a browser extension |
-| `FIRECRAWL_API_KEY` | optional, for web page extraction |
-| `TZ` | your time zone |
+| Variable | Description |
+| --- | --- |
+| `HERMES_DASHBOARD_BASIC_AUTH_USERNAME` | Username for Hermes Web sign-in |
+| `HERMES_DASHBOARD_BASIC_AUTH_PASSWORD` | Strong password for Hermes Web sign-in |
+| `HERMES_DASHBOARD_BASIC_AUTH_SECRET` | Random 64-character hex string |
+| `API_SERVER_KEY` | Random 64-character hex string for API authentication |
+| `SEARXNG_SECRET` | Random 64-character hex string for SearXNG |
+| `OBSIDIAN_API_KEY` | Token from Obsidian's Local REST API plugin |
+| `FILES_MCP_KEY` | Bearer token for your local `files` and `inbox` MCP servers |
+| `API_SERVER_CORS_ORIGINS` | Comma-separated extension origins (leave empty if unused) |
+| `FIRECRAWL_API_KEY` | Optional API key for Firecrawl web page extraction |
+| `TZ` | IANA time zone (e.g., `America/Toronto`) |
 
-The `HERMES_DASHBOARD_...` names are historical: Hermes Web uses them for sign-in. Generate a random hex value with:
+Generate cryptographically random hex secrets with:
 
 ```powershell
 [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32)).ToLower()
+
 ```
 
-Never commit `.env`.
+> **Security:** Never commit `.env` to version control.
 
-### 2. Obsidian and file servers (or skip them)
+### 2. Configure Obsidian and File MCP Servers (Optional)
 
-**To use them:** enable Obsidian's [Local REST API](https://github.com/coddingtonbear/obsidian-local-rest-api) plugin (HTTPS, port 27124) and save its certificate as `obsidian\obsidian-local-rest-api.crt`. The `files` (port 8090) and `inbox` (port 8091) MCP servers are **not included**; bring your own, offering the tools listed under `mcp_servers` in `config.yaml`.
+**To enable MCP integrations:**
 
-**To skip them:**
+1. Enable the [Obsidian Local REST API](https://github.com/coddingtonbear/obsidian-local-rest-api) plugin (HTTPS on port `27124`) and export its certificate to `obsidian\obsidian-local-rest-api.crt`.
+2. Ensure your external `files` (port `8090`) and `inbox` (port `8091`) MCP servers are running on Windows and exposing the tools defined under `mcp_servers` in `config.yaml`.
 
-- In `config.yaml`, set `enabled: false` under `mcp_servers` for `obsidian`, `files` and `inbox`.
-- Put any placeholder text in `OBSIDIAN_API_KEY` and `FILES_MCP_KEY`.
-- Create the file the image build expects: `New-Item -ItemType File -Force obsidian\obsidian-local-rest-api.crt`
-- Expect the three matching `host-fwd` checks in `Test-Hermes.ps1` to fail.
+**To disable MCP integrations:**
 
-### 3. Check Hermes Web is on in `config.yaml`
+1. Set `enabled: false` for `obsidian`, `files`, and `inbox` under `mcp_servers` in `config.yaml`.
+2. Populate `OBSIDIAN_API_KEY` and `FILES_MCP_KEY` in `.env` with placeholder strings.
+3. Create an empty certificate placeholder so the image build succeeds:
+```powershell
+New-Item -ItemType File -Force obsidian\obsidian-local-rest-api.crt
+
+```
+
+
+4. Expect the corresponding three `host-fwd` checks in `Test-Hermes.ps1` to report failures.
+
+### 3. Verify Web UI Settings in `config.yaml`
+
+Confirm the `webapp` block is configured to bind to all container interfaces:
 
 ```yaml
 webapp:
   enabled: true
-  host: 0.0.0.0          # must be 0.0.0.0 inside the container
+  host: 0.0.0.0          # Must be 0.0.0.0 inside the container
   port: 9120
-  public_url: "http://127.0.0.1:9120"
+  public_url: "[http://127.0.0.1:9120](http://127.0.0.1:9120)"
+
 ```
 
-### 4. Build, start and verify
+### 4. Build, Start, and Validate
 
 ```powershell
 .\scripts\Preflight.ps1
 .\scripts\Initialize.ps1
-.\scripts\Sync-Config.ps1 -Push   # needed if the data volume already existed
 .\scripts\Status.ps1
 .\scripts\Test-Hermes.ps1
+
 ```
 
-Preflight may warn about CPU limits or SELinux. `Status.ps1` reads `API_SERVER_KEY` from `.env` to test the API without printing it. With all services configured, every `Test-Hermes.ps1` line should read `[ OK ]`.
+* `Preflight.ps1` may emit non-blocking warnings for CPU limits or SELinux.
+* `Initialize.ps1` validates `.env`, ensures sandbox cache directories exist in the Podman VM, builds the custom images, seeds `config.yaml` into `hermes-data`, and starts the Compose stack.
+* When all integrations are active, every check in `Test-Hermes.ps1` will report `[ OK ]`.
 
-Open `http://127.0.0.1:9120`, sign in, and try `list my obsidian notes`.
+Open `http://127.0.0.1:9120`, sign in with your `.env` credentials, and verify end-to-end tool execution.
 
-### 5. Start at logon (optional)
+### 5. Auto-Start at Windows Logon (Optional)
 
-`scripts\start-machine.bat` starts the machine and the stack, logging to `%TEMP%\hermes-start.log`. In **Task Scheduler** choose **Create Task**:
+`scripts\start-machine.bat` starts the Podman VM and brings up the Hermes stack, writing logs to `%TEMP%\hermes-start.log`. Configure it via **Task Scheduler** (**Create Task**):
 
-- **General:** run only when the user is logged on.
-- **Triggers:** At log on, your account.
-- **Actions:** start `cmd.exe` with arguments `/c "<full path to repo>\scripts\start-machine.bat"`.
-- **Conditions / Settings:** untick "only on AC power" (desktops) and "stop the task if it runs longer than".
+* **General:** Select **Run only when user is logged on**.
+* **Triggers:** **At log on** for your user account.
+* **Actions:** Start `cmd.exe` with arguments `/c "<full-path-to-repo>\scripts\start-machine.bat"`.
+* **Conditions & Settings:** Uncheck **Start the task only if the computer is on AC power** and **Stop the task if it runs longer than**.
 
-In Hyper-V Manager, set the Podman VM's automatic start action to **Nothing** so the two don't race.
+In **Hyper-V Manager**, set the `podman-machine-default` VM's **Automatic Start Action** to **Nothing** to prevent startup contention with Task Scheduler.
 
 ---
 
-## Browser extension (optional)
+## Browser Extension (Optional)
 
-[Hermes Browser Extension](https://github.com/abundantbeing/hermes-browser-extension) adds a side panel. Tab control works only in Chromium browsers.
+The [Hermes Browser Extension](https://github.com/abundantbeing/hermes-browser-extension) provides a browser side panel (active tab control is supported in Chromium-based browsers).
 
-**Chrome, Edge or Brave:** build it (Node.js 20+), then **Load unpacked** and select the `dist\` folder.
-
+* **Chrome, Edge, or Brave:** Build the extension with Node.js 20+, then load the `dist\` directory via **Load unpacked** in `chrome://extensions`:
 ```powershell
-git clone https://github.com/abundantbeing/hermes-browser-extension.git
-cd hermes-browser-extension
+git clone [https://github.com/abundantbeing/hermes-browser-extension.git](https://github.com/abundantbeing/hermes-browser-extension.git)
+Set-Location hermes-browser-extension
 npm install
 npm run build
+
 ```
 
-**Firefox:** install it from [Mozilla Add-ons](https://addons.mozilla.org/firefox/addon/hermes-browser-extension/).
 
-Add the extension's origin to `.env` (comma-separated for several browsers):
+* **Firefox:** Install from [Mozilla Add-ons](https://addons.mozilla.org/firefox/addon/hermes-browser-extension/).
+
+Add your extension origin(s) to `.env`:
 
 ```ini
-API_SERVER_CORS_ORIGINS=chrome-extension://<id>,moz-extension://<uuid>
+API_SERVER_CORS_ORIGINS=chrome-extension://<extension-id>,moz-extension://<addon-uuid>
+
 ```
 
-Recreate the containers, then in the extension choose **Local gateway**, URL `http://127.0.0.1:8642`, and your `API_SERVER_KEY`.
+Recreate the containers to apply the updated environment variables, then configure the extension with **Local gateway**, URL `http://127.0.0.1:8642`, and your `API_SERVER_KEY`:
 
 ```powershell
 podman rm -f hermes-host-fwd
 podman compose up -d
+
 ```
 
 ---
 
-## Day-to-day operations
+## Day-to-Day Operations
 
-| You changed | Run |
-|---|---|
-| `config.yaml` | `.\scripts\Sync-Config.ps1 -Pull`, compare, then `-Push` |
-| `.env` | `podman rm -f hermes-host-fwd` then `podman compose up -d` |
-| compose or a Dockerfile, or you want to update Hermes | `.\scripts\Update.ps1` |
-| something is badly broken | `.\scripts\Reset-Stack.ps1` (keeps volumes) |
+| Change / Scenario | Command |
+| --- | --- |
+| Modified `config.yaml` | `.\scripts\Sync-Config.ps1 -Pull`, diff changes, then `.\scripts\Sync-Config.ps1 -Push` |
+| Modified `.env` | `podman rm -f hermes-host-fwd; podman compose up -d` |
+| Updated `docker-compose.yml`, Dockerfiles, or Hermes image | `.\scripts\Update.ps1` |
+| Stack unresponsive or broken state | `.\scripts\Reset-Stack.ps1` *(preserves volumes)* |
 
-The live config in the volume wins over the file in the repo, and Hermes may modify it, so pull and compare before pushing. A push replaces the live file.
+> **Configuration Precedence:** The live `config.yaml` inside `hermes-data` takes precedence over the repository file and may be updated at runtime by Hermes. Always `-Pull` and review changes before running `-Push`.
 
-If `.env` pins `HERMES_IMAGE` to a specific tag, updates stay on that version. To keep a rollback image: `podman tag localhost/hermes-agent:local localhost/hermes-agent:previous`.
+To tag a known-good image before updating:
 
 ```powershell
-.\scripts\Stop.ps1                  # stop
-.\scripts\Stop.ps1 -Down            # remove containers, keep volumes
-.\scripts\Backup.ps1                # export both volumes
-.\scripts\Backup.ps1 -IncludeEnv    # also copy .env (contains secrets)
+podman tag localhost/hermes-agent:local localhost/hermes-agent:previous
+
 ```
 
-**Don't** use `podman restart hermes` or `podman rm hermes`: the `host-fwd` sidecar shares its network.
+### Lifecycle & Backup Commands
 
-### Models and unattended runs
+```powershell
+.\scripts\Stop.ps1                  # Stop containers
+.\scripts\Stop.ps1 -Down            # Stop and remove containers (preserves volumes)
+.\scripts\Backup.ps1                # Export hermes-data and hermes-workspace archives
+.\scripts\Backup.ps1 -IncludeEnv    # Export volumes and back up .env (contains secrets)
 
-- Small models can struggle with tool choice. Keep `tools.tool_search.enabled: off` and `reasoning_effort: medium`.
-- To add a model, `ollama pull` it and list it under `providers.ollama-local.models`. Newer architectures may need a newer Ollama.
-- For overnight work: keep approvals on `manual` (unanswered requests are denied after a timeout), have the agent commit and push its work (`container_persistent: false`), and stop Windows from sleeping.
+```
+
+> **Important:** Never run `podman restart hermes` or `podman rm hermes` directly without removing `hermes-host-fwd` first, as `host-fwd` is attached to `hermes`'s network namespace.
+
+### Model & Unattended Execution Best Practices
+
+* **Small Models:** Keep `tools.tool_search.enabled: off` and `reasoning_effort: medium` in `config.yaml` to improve tool-selection reliability on 9B–14B models.
+* **Adding Models:** Pull the model via `ollama pull <model>` and register it under `providers.ollama-local.models` in `config.yaml`.
+* **Unattended / Overnight Runs:** Keep tool approvals set to `manual` (unanswered prompts time out and deny safely), configure `container_persistent: false` so sandboxes stay clean, and disable Windows sleep while tasks are running.
 
 ---
 
 ## Troubleshooting
 
-| Symptom | Fix |
-|---|---|
-| Machine is created as WSL | `CONTAINERS_MACHINE_PROVIDER=hyperv` is missing. Redo 2.3 and open a new terminal. |
-| "cannot find the path specified" on pull | Create the cache folders in 2.4. |
-| `gvproxy PID file ... not found` | `Stop-Process -Name gvproxy, win-sshproxy -Force`, delete the `podman` folders under `%LOCALAPPDATA%\Temp` and `PODMAN_ROOT\temp`, start again. |
-| "hyperv machines require admin authority" | Redo 2.5, then sign out and in. |
-| Preflight reports the wrong storage location | Check the junction, `PODMAN_ROOT`, and that `XDG_DATA_HOME` is unset. |
-| Preflight: VM uid is not 1000 | Set `PODMAN_SOCKET` in `.env` to the path it prints. |
-| "has dependent containers" | `podman rm -f hermes-host-fwd`, then `podman compose up -d`. |
-| `Invalid Host` or files/Obsidian unreachable | Check `host-fwd` is running (`podman ps`) and the Windows services are up. |
-| Nothing on port 9120 | Check the `webapp:` block, then `podman exec hermes hermes webapp --status`. |
-| Extension gets HTTP 403 | Add the exact origin it names to `API_SERVER_CORS_ORIGINS`, recreate. |
-| API returns 401 | Wrong `API_SERVER_KEY`, or containers not recreated after editing `.env`. |
-| Agent searches local files instead of Obsidian | Set `tool_search.enabled: off`, push, start a new session. |
-| Terminal tool says Docker is unavailable | `podman logs hermes \| Select-String stage2-hook`, check the socket (2.7), then `podman compose build --no-cache hermes`. |
-| `hermes-init` can't chown | `podman run --rm --user 0:0 --security-opt label=disable -v hermes-data:/opt/data alpine:3.22 chown -R 10000:10000 /opt/data` |
-| Web extract returns 401 | Set a real `FIRECRAWL_API_KEY`, or leave it unused. |
-| Ollama "forbidden by its access permissions" | Allow `ollama.exe` outbound in the firewall. |
+| Symptom | Resolution |
+| --- | --- |
+| Machine created with WSL provider | `CONTAINERS_MACHINE_PROVIDER=hyperv` was unset. Repeat Step 2.3 and open a new terminal. |
+| `cannot find the path specified` during image pull | Create the required cache directories listed in Step 2.4. |
+| `gvproxy PID file ... not found` | Run `Stop-Process -Name gvproxy, win-sshproxy -Force`, delete `podman` folders under `%LOCALAPPDATA%\Temp` and `$env:PODMAN_ROOT\temp`, and restart the machine. |
+| `hyperv machines require admin authority` | Complete Step 2.5, then sign out of Windows and sign back in. |
+| Preflight reports wrong storage path | Verify the junction in Step 2.4, `PODMAN_ROOT`, and that `XDG_DATA_HOME` is unset. |
+| Preflight reports VM UID is not `1000` | Set `PODMAN_SOCKET` in `.env` to the exact socket path printed by Preflight. |
+| `has dependent containers` on recreate | Run `podman rm -f hermes-host-fwd` before `podman compose up -d`. |
+| `Invalid Host` or Obsidian/MCP unreachable | Verify `hermes-host-fwd` is running (`podman ps`) and the Windows host services are listening. |
+| Port `9120` not responding | Verify the `webapp:` configuration in `config.yaml`, then run `podman exec hermes hermes webapp --status`. |
+| Browser extension receives HTTP `403` | Add the exact origin shown in the browser console to `API_SERVER_CORS_ORIGINS` in `.env` and recreate containers. |
+| API returns HTTP `401` | Verify `API_SERVER_KEY` matches `.env` and recreate containers after any `.env` edit. |
+| Agent searches local files instead of Obsidian | Set `tools.tool_search.enabled: off` in `config.yaml`, push config, and start a new session. |
+| Terminal tool reports Docker unavailable | Check `podman logs hermes | Select-String stage2-hook`, verify Step 2.7, and run `podman compose build --no-cache hermes`. |
+| `hermes-init` fails `chown` | Run `podman run --rm --user 0:0 --security-opt label=disable -v hermes-data:/opt/data alpine:3.22 chown -R 10000:10000 /opt/data`. |
+| Web extraction returns HTTP `401` | Provide a valid `FIRECRAWL_API_KEY` in `.env` or remove the variable. |
+| Ollama logs `forbidden by its access permissions` | Allow `ollama.exe` through Windows Defender Firewall. |
 
 ---
 
-## Scripts reference
+## Scripts Reference
 
-| Script | Flags | What it does |
-|---|---|---|
-| `Preflight.ps1` | | Read-only environment checks |
-| `Initialize.ps1` | `-SkipPull` | Validate `.env`, build, start, wait for Hermes Web |
-| `Update.ps1` | `-SkipBackup`, `-Prune` | Back up, rebuild with newer base images, recreate |
-| `Reset-Stack.ps1` | `-Force`, `-Backup`, `-Pull`, `-SkipSync`, `-SkipTest` | Clean rebuild, keeps volumes |
-| `Sync-Config.ps1` | `-Pull`, `-Push`, `-NoRestart` | Copy `config.yaml` to or from the volume |
-| `Status.ps1` | | Containers, logs, Hermes Web and API checks |
-| `Test-Hermes.ps1` | | Connectivity checks for services, socket and sandbox |
-| `Backup.ps1` | `-Destination`, `-IncludeEnv` | Export volumes |
-| `Restore.ps1` | `-Volume`, `-Archive`, `-Force` | Import a volume archive |
-| `Stop.ps1` | `-Down` | Stop or remove containers |
-| `Teardown.ps1` | `-DryRun`, `-KeepVolumes`, `-KeepImages` | **Destructive.** Removes the stack, including data unless `-KeepVolumes` |
+| Script | Flags | Description |
+| --- | --- | --- |
+| `Preflight.ps1` | *(none)* | Runs read-only validation checks on Hyper-V, Podman, paths, and permissions |
+| `Initialize.ps1` | `-SkipPull` | Validates `.env` and `config.yaml`, creates VM cache directories, builds images, seeds config, and starts the stack |
+| `Update.ps1` | `-SkipBackup`, `-Prune` | Backs up volumes, pulls updated base images, rebuilds, and recreates containers |
+| `Reset-Stack.ps1` | `-Force`, `-Backup`, `-Pull`, `-SkipSync`, `-SkipTest` | Performs a clean container/image rebuild while preserving persistent volumes |
+| `Sync-Config.ps1` | `-Pull`, `-Push`, `-NoRestart` | Synchronizes `config.yaml` between the repository and the `hermes-data` volume |
+| `Status.ps1` | *(none)* | Displays container states, recent logs, and Hermes Web/API health checks |
+| `Test-Hermes.ps1` | *(none)* | Runs end-to-end connectivity checks for SearXNG, Podman socket, sandboxes, Ollama, and MCP servers |
+| `Backup.ps1` | `-Destination`, `-IncludeEnv` | Exports compressed backups of `hermes-data` and `hermes-workspace` |
+| `Restore.ps1` | `-Volume`, `-Archive`, `-Force` | Restores a volume from a backup archive |
+| `Stop.ps1` | `-Down` | Stops containers or removes them while keeping persistent volumes |
+| `Teardown.ps1` | `-DryRun`, `-Force`, `-KeepVolumes`, `-KeepImages`, `-SkipBackup` | **Destructive.** Removes containers, networks, VM cache directories, images, and volumes (unless `-KeepVolumes` is passed) |
+
+```
+
+```
