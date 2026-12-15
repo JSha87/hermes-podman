@@ -1,5 +1,6 @@
 .env
 env-*.bak
+BA-Kit-main/
 backups/
 *.tar
 *.tar.gz
