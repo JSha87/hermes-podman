@@ -1,4 +1,4 @@
-# Derived Hermes image. Baked in: default config, Obsidian CA cert, Podman socket-group hook.
+# Derived Hermes image. Baked in: default config, Obsidian CA cert, Podman socket-group hook, browser companion plugin.
 # Runtime state stays in the hermes-data / hermes-workspace named volumes.
 ARG HERMES_BASE_IMAGE=docker.io/nousresearch/hermes-agent:latest
 FROM ${HERMES_BASE_IMAGE}
@@ -8,7 +8,7 @@ USER 0:0
 # podman-remote provides the 'podman' CLI. We force-create a 'docker' symlink to the same binary
 # because the base image's Docker client may not respect the Podman socket properly.
 RUN apt-get update && \
-    apt-get install -y --no-install-recommends podman-remote && \
+    apt-get install -y --no-install-recommends podman-remote git && \
     ln -sf /usr/bin/podman-remote /usr/bin/podman && \
     ln -sf /usr/bin/podman-remote /usr/local/bin/docker && \
     rm -rf /var/lib/apt/lists/*
@@ -18,3 +18,6 @@ COPY --chown=0:0 --chmod=0444 config.yaml /opt/hermes-defaults/config.yaml
 COPY --chown=0:0 --chmod=0444 obsidian/obsidian-local-rest-api.crt /opt/hermes-defaults/certs/obsidian-local-rest-api.crt
 COPY --chown=0:0 --chmod=0755 02-socket-group.sh /etc/cont-init.d/02-socket-group.sh
 RUN sed -i 's/\r$//' /etc/cont-init.d/02-socket-group.sh
+
+# Bake companion plugin for hermes-browser-extension into the image
+RUN hermes plugins install https://github.com/abundantbeing/hermes-browser-extension.git#companion-plugin --enable

@@ -9,6 +9,7 @@ model:
   provider: ollama-local
   base_url: http://host.containers.internal:11434/v1
   api_mode: chat_completions
+  ollama_num_ctx: 65536
 
 providers:
   ollama-local:
@@ -26,7 +27,14 @@ providers:
       - gemma4:12b
       - hf.co/google/gemma-4-12B-it-qat-q4_0-gguf:Q4_0
       - llama3.2:latest
+      - hf.co/JonathanColetti/Qwen3.8-27B-Uncensored-GGUF:IQ2_M
     name: Ollama
+
+webapp:
+  enabled: true
+  host: 0.0.0.0
+  port: 9120
+  public_url: "http://127.0.0.1:9120"
 
 tools:
   tool_search:
