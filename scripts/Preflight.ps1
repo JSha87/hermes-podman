@@ -15,7 +15,7 @@ function Test-Step([string]$Name, [scriptblock]$Body, [switch]$WarnOnly) {
 }
 Write-Host "`n== Hermes isolated rootless Podman preflight ==" -ForegroundColor Cyan
 Test-Step 'Podman engine is running and rootless' { $m = Assert-RootlessMachine; "machine $($m.Name)" }
-Test-Step 'Podman machine storage is a junction to O:\Podman\machine' { Assert-HermesStorageLocation; 'O:\Podman\machine' }
+Test-Step 'Podman machine storage location' { Assert-HermesStorageLocation; if ($env:PODMAN_ROOT) { "junction -> $env:PODMAN_ROOT\machine" } else { 'default (PODMAN_ROOT not set)' } }
 Test-Step 'No Windows host directories are shared into the VM' { Assert-NoHostShares; 'checked (warnings allowed)' } -WarnOnly
 Test-Step 'Compose provider is available' {
     $v = (& podman compose version 2>&1 | Out-String).Trim()
@@ -31,7 +31,7 @@ Test-Step 'Rootless Podman API socket exists in the VM (needed for the docker te
     $sock = "/run/user/$uid/podman/podman.sock"
     $r = (Invoke-Podman machine ssh -- "test -S $sock && echo present || echo missing" | Out-String).Trim()
     if ($r -ne 'present') { throw "$sock missing. Run: podman machine ssh -- systemctl --user enable --now podman.socket" }
-    if ($uid -ne '1000') { throw "VM uid is $uid, not 1000: set PODMAN_SOCKET=$sock in O:\hermes\.env" }
+    if ($uid -ne '1000') { throw "VM uid is $uid, not 1000: set PODMAN_SOCKET=$sock in the project .env" }
     $sock
 }
 Test-Step 'SELinux mode in the VM (compose sets label=disable on hermes)' -WarnOnly {

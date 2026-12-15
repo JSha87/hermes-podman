@@ -29,12 +29,15 @@ function Assert-RootlessMachine {
     return $m
 }
 function Assert-HermesStorageLocation {
+    # Default Podman storage needs no check. Set PODMAN_ROOT if you moved machine data with a junction.
+    if (-not $env:PODMAN_ROOT) { return }
+    $expected = [IO.Path]::GetFullPath((Join-Path $env:PODMAN_ROOT 'machine')).TrimEnd('\')
     $machinePath = Join-Path $env:USERPROFILE '.local\share\containers\podman\machine'
     $item = Get-Item -LiteralPath $machinePath -Force -ErrorAction Stop
     if (-not $item.Attributes.ToString().Contains('ReparsePoint')) { throw "Podman machine path is not a junction: $machinePath" }
     $target = [string]$item.Target
-    if ([IO.Path]::GetFullPath($target).TrimEnd('\') -ine 'O:\Podman\machine') {
-        throw "Podman machine storage target is '$target'; expected 'O:\Podman\machine'."
+    if ([IO.Path]::GetFullPath($target).TrimEnd('\') -ine $expected) {
+        throw "Podman machine storage target is '$target'; expected '$expected'."
     }
 }
 function Assert-NoHostShares {

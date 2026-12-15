@@ -1,6 +1,6 @@
 #Requires -Version 7.0
 [CmdletBinding()]
-param([string]$Destination = 'O:\hermes\backups', [switch]$IncludeEnv)
+param([string]$Destination = $(if ($env:HERMES_BACKUP_DIR) { $env:HERMES_BACKUP_DIR } else { Join-Path (Split-Path -Parent $PSScriptRoot) 'backups' }), [switch]$IncludeEnv)
 $ErrorActionPreference = 'Stop'
 Set-Location (Split-Path -Parent $PSScriptRoot)
 . "$PSScriptRoot\_common.ps1"
