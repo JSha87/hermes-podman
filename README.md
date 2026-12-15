@@ -45,6 +45,7 @@ flowchart LR
     HostFwd -->|Relay| Obsidian
     HostFwd -->|Relay| FilesMCP
     HostFwd -->|Relay| InboxMCP
+
 ```
 
 * **`host-fwd` Sidecar:** Shares `hermes`'s network namespace and relays `127.0.0.1` traffic to the Windows host. This preserves the `127.0.0.1` `Host` header required by the Obsidian self-signed certificate and the local `files`/`inbox` MCP servers.
@@ -441,7 +442,7 @@ webapp:
 ```
 
 * `Preflight.ps1` may emit non-blocking warnings for CPU limits or SELinux.
-* `Initialize.ps1` validates `.env`, ensures sandbox cache directories exist in the Podman VM, builds the custom images, seeds `config.yaml` into `hermes-data`, and starts the Compose stack.
+* `Initialize.ps1` validates `.env` and `config.yaml`, ensures sandbox cache directories exist in the Podman VM, builds the custom images, seeds `config.yaml` into `hermes-data`, and starts the Compose stack.
 * When all integrations are active, every check in `Test-Hermes.ps1` will report `[ OK ]`.
 
 Open `http://127.0.0.1:9120`, sign in with your `.env` credentials, and verify end-to-end tool execution.
