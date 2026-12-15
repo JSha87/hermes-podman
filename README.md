@@ -569,5 +569,3 @@ podman tag localhost/hermes-agent:local localhost/hermes-agent:previous
 | `Restore.ps1` | `-Volume`, `-Archive`, `-Force` | Restores a volume from a backup archive |
 | `Stop.ps1` | `-Down` | Stops containers or removes them while keeping persistent volumes |
 | `Teardown.ps1` | `-DryRun`, `-Force`, `-KeepVolumes`, `-KeepImages`, `-SkipBackup` | **Destructive.** Removes containers, networks, VM cache directories, images, and volumes (unless `-KeepVolumes` is passed) |
-
-```
