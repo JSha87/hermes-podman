@@ -77,8 +77,8 @@ flowchart LR
 Select local, non-removable directories without spaces for Ollama and Podman, set the user environment variables below, and **open a new terminal** before proceeding:
 
 ```powershell
-[Environment]::SetEnvironmentVariable('OLLAMA_ROOT', 'C:\AI\ollama', 'User')
-[Environment]::SetEnvironmentVariable('PODMAN_ROOT', 'C:\AI\podman', 'User')
+[Environment]::SetEnvironmentVariable('OLLAMA_ROOT', 'O:\ollama', 'User')
+[Environment]::SetEnvironmentVariable('PODMAN_ROOT', 'O:\podman', 'User')
 
 ```
 
@@ -213,10 +213,9 @@ Because Podman 5.7+ ignores `INSTALLDIR` during standard MSI installs, perform a
 
 ```powershell
 $app = "$env:PODMAN_ROOT\app"
-Start-Process msiexec -Wait -ArgumentList "/a `"$HOME\Downloads\podman-installer-windows-amd64.msi`" /qb TARGETDIR=`"$app`""
+Start-Process msiexec -Wait -ArgumentList "/a `"$env:PODMAN_ROOT\installation\podman-installer-windows-amd64.msi`" /qb TARGETDIR=`"$app`""
 Move-Item "$app\PFiles64\Podman\*" $app -Force
 Remove-Item "$app\PFiles64" -Recurse -Force
-
 'podman.exe', 'gvproxy.exe', 'win-sshproxy.exe' | ForEach-Object { "$_ : $(Test-Path "$app\$_")" }
 
 ```

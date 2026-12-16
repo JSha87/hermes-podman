@@ -7,17 +7,38 @@ services:
     restart: "no"
     user: "0:0"
     entrypoint: ["/bin/sh", "-ec"]
+    environment:
+      HERMES_HOME: /opt/data
+      HOME: /opt/data
+      OLLAMA_API_KEY: ${OLLAMA_API_KEY:-ollama}
+      HF_HOME: /opt/hermes-defaults/hf-cache
+      XDG_CACHE_HOME: /opt/hermes-defaults/cache
+      XDG_DATA_HOME: /opt/hermes-defaults/data
     command:
       - |
-        mkdir -p /opt/data /workspace
-        chown -R 10000:10000 /opt/data /workspace || echo "WARNING: chown reported errors; check ownership of the volumes"
+        set -e
+        mkdir -p /opt/data/plugins /workspace
+        if [ -d /opt/hermes-defaults/plugins ] && [ -z "$(ls -A /opt/data/plugins 2>/dev/null)" ]; then
+          cp -a /opt/hermes-defaults/plugins/. /opt/data/plugins/
+        fi
         if [ ! -s /opt/data/config.yaml ]; then
           cp /opt/hermes-defaults/config.yaml /opt/data/config.yaml
-          chown 10000:10000 /opt/data/config.yaml
           echo "Seeded Hermes config from the image."
         else
           echo "Existing Hermes config preserved (use scripts/Sync-Config.ps1 -Push to replace it)."
         fi
+        if [ ! -f /opt/data/.hermes-extras-init ]; then
+          echo "Registering Hermes optional extras (stt-whisper / piper)..."
+          if /opt/hermes/.venv/bin/python3 -c "import pm; [pm.sync_venv([e], explicit=True) for e in ('stt-whisper','piper')]"; then
+            touch /opt/data/.hermes-extras-init
+            echo "Hermes extras registered."
+          else
+            echo "WARNING: Hermes extras sync failed; retry after start."
+          fi
+        else
+          echo "Hermes extras already registered."
+        fi
+        chown -R 10000:10000 /opt/data /workspace || true
         echo "Named-volume initialization complete."
     volumes:
       - hermes-data:/opt/data
@@ -32,6 +53,8 @@ services:
       - DAC_OVERRIDE
       - DAC_READ_SEARCH
       - FOWNER
+      - SETUID
+      - SETGID
     networks:
       - agent-net
 
@@ -52,10 +75,15 @@ services:
     environment:
       TZ: ${TZ:-America/Toronto}
       FIRECRAWL_API_KEY: ${FIRECRAWL_API_KEY:-}
+      OLLAMA_API_KEY: ${OLLAMA_API_KEY:-ollama}
       HERMES_HOME: /opt/data
+      HOME: /opt/data
       HERMES_UID: "0"
       HERMES_GID: "0"
       HERMES_DOCKER_BINARY: "podman"
+      HF_HOME: /opt/hermes-defaults/hf-cache
+      XDG_CACHE_HOME: /opt/hermes-defaults/cache
+      XDG_DATA_HOME: /opt/hermes-defaults/data
       HERMES_DASHBOARD_BASIC_AUTH_USERNAME: ${HERMES_DASHBOARD_BASIC_AUTH_USERNAME:?Set dashboard username in .env}
       HERMES_DASHBOARD_BASIC_AUTH_PASSWORD: ${HERMES_DASHBOARD_BASIC_AUTH_PASSWORD:?Set dashboard password in .env}
       HERMES_DASHBOARD_BASIC_AUTH_SECRET: ${HERMES_DASHBOARD_BASIC_AUTH_SECRET:?Set dashboard secret in .env}
@@ -77,6 +105,12 @@ services:
       - ${PODMAN_SOCKET:-/run/user/1000/podman/podman.sock}:/var/run/docker.sock
     security_opt:
       - label=disable
+    healthcheck:
+      test: ["CMD", "/opt/hermes/.venv/bin/python3", "-c", "import socket; s=socket.create_connection(('127.0.0.1', 9120), 5); s.close()"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 90s
     depends_on:
       hermes-init:
         condition: service_completed_successfully
@@ -86,7 +120,7 @@ services:
       - agent-net
 
   host-fwd:
-    image: docker.io/alpine/socat:latest
+    image: docker.io/alpine/socat:1.8.0.3
     container_name: hermes-host-fwd
     network_mode: "service:hermes"
     restart: unless-stopped

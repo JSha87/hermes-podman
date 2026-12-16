@@ -1,23 +1,86 @@
-# Derived Hermes image. Baked in: default config, Obsidian CA cert, Podman socket-group hook, browser companion plugin.
-# Runtime state stays in the hermes-data / hermes-workspace named volumes.
+# Derived Hermes image for production rootless Podman deployments.
 ARG HERMES_BASE_IMAGE=docker.io/nousresearch/hermes-agent:latest
 FROM ${HERMES_BASE_IMAGE}
 
 USER 0:0
 
-# podman-remote provides the 'podman' CLI. We force-create a 'docker' symlink to the same binary
-# because the base image's Docker client may not respect the Podman socket properly.
+# podman-remote, git, util-linux (`script`), ffmpeg (audio), espeak-ng (Piper/phonemizer & local fallback)
 RUN apt-get update && \
-    apt-get install -y --no-install-recommends podman-remote git && \
+    apt-get install -y --no-install-recommends podman-remote git util-linux ffmpeg espeak-ng && \
     ln -sf /usr/bin/podman-remote /usr/bin/podman && \
     ln -sf /usr/bin/podman-remote /usr/local/bin/docker && \
-    rm -rf /var/lib/apt/lists/*
+    rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*
 
-RUN mkdir -p /opt/hermes-defaults/certs /etc/cont-init.d
+# Stage config, CA cert, socket hook, and plugin templates.
+RUN mkdir -p /opt/hermes-defaults/certs /opt/hermes-defaults/plugins /etc/cont-init.d /opt/data
 COPY --chown=0:0 --chmod=0444 config.yaml /opt/hermes-defaults/config.yaml
 COPY --chown=0:0 --chmod=0444 obsidian/obsidian-local-rest-api.crt /opt/hermes-defaults/certs/obsidian-local-rest-api.crt
 COPY --chown=0:0 --chmod=0755 02-socket-group.sh /etc/cont-init.d/02-socket-group.sh
 RUN sed -i 's/\r$//' /etc/cont-init.d/02-socket-group.sh
 
-# Bake companion plugin for hermes-browser-extension into the image
-RUN hermes plugins install https://github.com/abundantbeing/hermes-browser-extension.git#companion-plugin --enable
+# Defense-in-depth: enforce plural `dimensions: 1024` in the baked config.
+RUN /opt/hermes/.venv/bin/python3 - <<'PY'
+import re, pathlib
+p = pathlib.Path('/opt/hermes-defaults/config.yaml')
+t = p.read_text()
+t = re.sub(r'(?m)^(\s*)dimension:\s*\d+\s*$', r'\g<1>dimensions: 1024', t)
+t = re.sub(r'(?m)^(\s*)dimensions:\s*\d+\s*$', r'\g<1>dimensions: 1024', t)
+p.write_text(t)
+PY
+
+# Runtime home, dummy Ollama key, and persistent local model/cache locations.
+ENV HERMES_HOME=/opt/data \
+    OLLAMA_API_KEY=ollama \
+    HF_HOME=/opt/hermes-defaults/hf-cache \
+    XDG_CACHE_HOME=/opt/hermes-defaults/cache \
+    XDG_DATA_HOME=/opt/hermes-defaults/data
+
+# 1) LanceDB plugin runtime deps + local STT + local TTS (piper-tts) + PyAV 18 (faster-whisper requires av<19)
+RUN /opt/hermes/.venv/bin/python3 -m ensurepip --default-pip && \
+    /opt/hermes/.venv/bin/python3 -m pip install --no-cache-dir \
+      "lancedb>=0.33.0" openai pyyaml "botocore>=1.43.16" \
+      "faster-whisper>=1.0.0" \
+      "piper-tts" \
+      "av<19"
+
+# 2) Register Hermes optional extras through Hermes PM so STT/TTS are recognized.
+RUN /opt/hermes/.venv/bin/python3 - <<'PY'
+import pm
+for extra in ("stt-whisper", "piper"):
+    try:
+        pm.sync_venv([extra], explicit=True)
+        print(f"Registered Hermes extra: {extra}")
+    except Exception as e:
+        print(f"WARN: could not sync extra {extra}: {e}")
+PY
+
+# 3) Pre-download local models so runtime is offline-capable.
+RUN /opt/hermes/.venv/bin/python3 - <<'PY'
+from huggingface_hub import snapshot_download
+snapshot_download("Systran/faster-whisper-base", cache_dir="/opt/hermes-defaults/hf-cache/hub")
+PY
+
+# Piper voice cache (non-fatal if download fails; voice will be fetched on first use)
+RUN mkdir -p /opt/hermes-defaults/data/piper && \
+    (/opt/hermes/.venv/bin/python3 -m piper.download_voices en_US-lessac-medium \
+      --data-dir /opt/hermes-defaults/data/piper || \
+     echo "INFO: Piper voice pre-download skipped; will download on first use")
+
+# 4) Make models/caches readable by the runtime UID 10000.
+RUN chmod -R a+rX /opt/hermes-defaults/hf-cache /opt/hermes-defaults/cache /opt/hermes-defaults/data
+
+# 5) Install plugins into the hermes user's home so the privilege-dropped CLI can write.
+ENV HERMES_HOME=/home/hermes/.hermes
+
+RUN mkdir -p /home/hermes/.hermes && \
+    chown -R 10000:10000 /home/hermes/.hermes && \
+    printf 'n\n' | script -qec "hermes plugins install https://github.com/abundantbeing/hermes-browser-extension.git#companion-plugin --enable" /dev/null && \
+    printf 'n\n' | script -qec "hermes plugins install lancedb/hermes-agent-memory" /dev/null && \
+    hermes plugins enable lancedb && \
+    mkdir -p /opt/hermes-defaults/plugins && \
+    cp -a /home/hermes/.hermes/plugins/. /opt/hermes-defaults/plugins/ && \
+    chmod -R a+rX /opt/hermes-defaults/plugins && \
+    rm -rf /home/hermes/.hermes /tmp/* /root/.cache
+
+# Restore HERMES_HOME for runtime.
+ENV HERMES_HOME=/opt/data

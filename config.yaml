@@ -1,9 +1,4 @@
-# Hermes config for rootless Podman.
-# Seeded into the hermes-data volume by Initialize.ps1 only if absent; push later edits with
-#   .\scripts\Sync-Config.ps1 -Push
-# Host services (Ollama) use host.containers.internal. Obsidian/files/inbox MCP go through the
-# host-fwd sidecar on 127.0.0.1 (see docker-compose.yml) because they reject other Host headers.
-
+# Hermes config for rootless Podman (100% local STT/TTS + LanceDB memory).
 model:
   default: qwen3.5:9b
   provider: ollama-local
@@ -15,6 +10,7 @@ providers:
   ollama-local:
     api: http://host.containers.internal:11434/v1
     default_model: qwen3.5:9b
+    api_key_env: OLLAMA_API_KEY
     discover_models: true
     name: Ollama
 
@@ -47,6 +43,8 @@ agent:
     - NEVER use local file system tools (Terminal, Search Files, etc.) to look for Obsidian notes.
     - You do NOT have a local Obsidian vault mounted in this container.
     - To read, write, or list Obsidian notes, you MUST use the `mcp__obsidian__*` tools.
+    - For long-term facts and user profile info, use `lancedb_remember` and `lancedb_recall`.
+    - If you use the built-in `memory` tool, always pass target='memory' or target='user' at the top level. Never call patch without old_text.
   max_turns: 150
   personalities: {}
   reasoning_effort: medium
@@ -61,7 +59,7 @@ terminal:
   docker_forward_env: []
   timeout: 180
   home_mode: auto
-  docker_image: docker.io/nikolaik/python-nodejs:python3.11-nodejs20   # fully qualified: rootless Podman cannot resolve short names without a TTY
+  docker_image: nousresearch/hermes-sandbox:desktop
   container_cpu: 2
   container_memory: 5120
   container_disk: 51200
@@ -111,6 +109,11 @@ compression:
 prompt_caching:
   cache_ttl: 5m
 
+# Keep chained mode so no GPT-Live credential probe runs.
+speech:
+  voice:
+    voice_chat_mode: chained
+
 auxiliary:
   vision:
     model: qwen2.5vl:7b
@@ -139,6 +142,8 @@ auxiliary:
     provider: main
   profile_describer:
     provider: main
+  lancedb_extraction:
+    provider: main
 
 display:
   compact: false
@@ -154,24 +159,34 @@ display:
   long_running_notifications: true
   tool_progress: all
 
+# Top-level STT config — Hermes reads this for transcription.
 stt:
   enabled: true
+  provider: local
   language: en
   local:
     model: base
+    device: cpu
+    compute_type: int8
   openai:
     model: whisper-1
     language: ''
 
+# Top-level TTS config — local Piper (no cloud, no API keys).
+tts:
+  enabled: true
+  provider: piper
+  piper:
+    voice: en_US-lessac-medium
+
 memory:
+  provider: lancedb
   memory_enabled: true
   user_profile_enabled: true
   memory_char_limit: 2200
   user_char_limit: 1375
   nudge_interval: 10
-  embedding_base_url: http://host.containers.internal:11434/v1
-  embedding_model: mxbai-embed-large
-  write_approval: true
+  write_approval: false
 
 delegation:
   max_iterations: 250
@@ -187,7 +202,21 @@ skills:
 plugins:
   enabled:
     - hermes-browser-extension
+    - lancedb
   disabled: []
+  lancedb:
+    embedding:
+      model: qwen3-embedding:0.6b
+      base_url: http://host.containers.internal:11434/v1
+      api_key_env: OLLAMA_API_KEY
+      dimensions: 1024
+    retrieval:
+      mode: vector
+      top_k: 10
+      search_kinds: [fact]
+    extraction:
+      enabled: true
+      min_turns: 3
 
 kanban:
   review_dispatch: true
