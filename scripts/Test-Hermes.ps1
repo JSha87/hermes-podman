@@ -239,13 +239,13 @@ out = {
   "web.search_backend": get("web.search_backend"),
   "web.extract_backend": get("web.extract_backend"),
   "terminal.backend": get("terminal.backend"),
+  "terminal.docker_image": get("terminal.docker_image"),
   "browser.cloud_provider": get("browser.cloud_provider"),
   "tool_search.enabled": get("tools.tool_search.enabled"),
   "allow_lazy_installs": get("security.allow_lazy_installs"),
   "mcp.obsidian.enabled": get("mcp_servers.obsidian.enabled"),
   "mcp.files.enabled": get("mcp_servers.files.enabled"),
   "mcp.inbox.enabled": get("mcp_servers.inbox.enabled"),
-  "mcp.openspec.enabled": get("mcp_servers.openspec.enabled"),
   "custom_instructions": get("agent.custom_instructions", "")
 }
 print(json.dumps(out))
@@ -283,8 +283,7 @@ if ($cfgRes.ExitCode -ne 0) {
     Check 'MCP obsidian enabled' ($cfg.'mcp.obsidian.enabled' -eq $true) "value=$($cfg.'mcp.obsidian.enabled')"
     Check 'MCP files enabled' ($cfg.'mcp.files.enabled' -eq $true) "value=$($cfg.'mcp.files.enabled')"
     Check 'MCP inbox enabled' ($cfg.'mcp.inbox.enabled' -eq $true) "value=$($cfg.'mcp.inbox.enabled')"
-    Check 'MCP openspec disabled' ($cfg.'mcp.openspec.enabled' -eq $false) "value=$($cfg.'mcp.openspec.enabled')" -WarnOnly
-    $ci = "$($cfg.'custom_instructions')"
+        $ci = "$($cfg.'custom_instructions')"
     Check 'custom_instructions mentions mcp__obsidian__' ($ci -match 'mcp__obsidian__') 'missing Obsidian tool instruction'
     Check 'custom_instructions mentions lancedb_remember/recall' ($ci -match 'lancedb_remember|lancedb_recall') 'missing LanceDB instruction' -WarnOnly
 }
@@ -600,8 +599,10 @@ Section 'Terminal & Sandbox Backend'
 $sockOut = Invoke-HermesSh -Cmd 'docker version --format "{{.Server.Version}}" 2>&1 || podman version --format "{{.Server.Version}}" 2>&1'
 Check 'Podman socket reachable as runtime user (UID 10000)' ($sockOut.ExitCode -eq 0 -and $sockOut.Output -match '\d+\.\d+') $sockOut.Output
 
-$sbImg = Invoke-HermesSh -Cmd 'docker image inspect nousresearch/hermes-sandbox:desktop >/dev/null 2>&1 || podman image inspect nousresearch/hermes-sandbox:desktop >/dev/null 2>&1; echo $?'
-Check 'Sandbox image nousresearch/hermes-sandbox:desktop present via socket' ($sbImg.Output.Trim() -eq '0') "not yet pulled (will pull on first terminal use); inspect_exit=$($sbImg.Output)" -WarnOnly
+$sbName = 'docker.io/nousresearch/hermes-agent:latest'
+if ($cfg -and $cfg.'terminal.docker_image') { $sbName = [string]$cfg.'terminal.docker_image' }
+$sbImg = Invoke-HermesSh -Cmd "docker image inspect $sbName >/dev/null 2>&1 || podman image inspect $sbName >/dev/null 2>&1; echo `$?"
+Check "Sandbox image $sbName present via socket" ($sbImg.Output.Trim() -eq '0') "not yet pulled (will pull on first terminal use); inspect_exit=$($sbImg.Output)" -WarnOnly
 $sbRun = Invoke-HermesSh -Cmd 'docker run --rm docker.io/library/alpine:3.22 echo sandbox-ok 2>&1 || podman run --rm docker.io/library/alpine:3.22 echo sandbox-ok 2>&1'
 Check 'Ephemeral sandbox container runs via Podman socket' ($sbRun.ExitCode -eq 0 -and $sbRun.Output -match 'sandbox-ok') $sbRun.Output
 

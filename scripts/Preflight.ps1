@@ -15,7 +15,7 @@ function Test-Step([string]$Name, [scriptblock]$Body, [switch]$WarnOnly) {
 }
 Write-Host "`n== Hermes isolated rootless Podman preflight ==" -ForegroundColor Cyan
 Test-Step 'Podman engine is running and rootless' { $m = Assert-RootlessMachine; "machine $($m.Name)" }
-Test-Step 'Podman machine storage location' { Assert-HermesStorageLocation; if ($env:PODMAN_ROOT) { "junction -> $env:PODMAN_ROOT\machine" } else { 'default (PODMAN_ROOT not set)' } }
+Test-Step 'Podman machine storage location' { Assert-HermesStorageLocation }
 Test-Step 'No Windows host directories are shared into the VM' { Assert-NoHostShares; 'checked (warnings allowed)' } -WarnOnly
 Test-Step 'Compose provider is available' {
     $v = (& podman compose version 2>&1 | Out-String).Trim()

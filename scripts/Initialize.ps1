@@ -58,7 +58,7 @@ Write-Host 'Building custom images (configuration is baked into images; no host 
 if ($SkipPull) { Invoke-Compose build } else { Invoke-Compose build --pull }
 
 Write-Host 'Seeding required config.yaml into hermes-data volume...' -ForegroundColor Cyan
-Invoke-Podman volume create hermes-data | Out-Null
+foreach ($v in 'hermes-data','hermes-workspace') { if (-not (Test-VolumeExists $v)) { Invoke-Podman volume create $v | Out-Null } }
 Invoke-Podman run --rm -v 'hermes-data:/v' $script:Alpine sh -c 'if [ -f /v/config.yaml ]; then cp -p /v/config.yaml /v/config.yaml.prev; fi' | Out-Null
 $helper = 'hermes-init-sync-' + [guid]::NewGuid().ToString('N').Substring(0,8)
 Invoke-Podman create --name $helper -v 'hermes-data:/v' $script:Alpine sleep 600 | Out-Null

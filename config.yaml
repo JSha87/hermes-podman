@@ -62,7 +62,7 @@ terminal:
   docker_image: nousresearch/hermes-sandbox:desktop
   container_cpu: 2
   container_memory: 5120
-  container_disk: 51200
+  # container_disk: 51200 # is not exposed in rootless Podman overlayfs
   container_persistent: false
   docker_mount_cwd_to_workspace: false
   lifetime_seconds: 300

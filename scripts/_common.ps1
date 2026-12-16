@@ -29,17 +29,81 @@ function Assert-RootlessMachine {
     return $m
 }
 function Assert-HermesStorageLocation {
-    # Default Podman storage needs no check. Set PODMAN_ROOT if you moved machine data with a junction.
-    if (-not $env:PODMAN_ROOT) { return }
-    $expected = [IO.Path]::GetFullPath((Join-Path $env:PODMAN_ROOT 'machine')).TrimEnd('\')
+    # Supported layouts:
+    #   1) Hyper-V junctionless: XDG_DATA_HOME points under PODMAN_ROOT,
+    #      machine at <XDG_DATA_HOME>\containers\podman\machine (real directory).
+    #   2) Hyper-V layout already on disk under PODMAN_ROOT even if the current
+    #      shell lacks XDG_DATA_HOME.
+    #   3) Legacy junction: C:\Users\<user>\.local\share\containers\podman\machine
+    #      is a junction to <PODMAN_ROOT>\machine.
+    $root = $null
+    if (-not [string]::IsNullOrWhiteSpace($env:PODMAN_ROOT)) {
+        $root = [IO.Path]::GetFullPath($env:PODMAN_ROOT).TrimEnd('\')
+    } else {
+        $u = [Environment]::GetEnvironmentVariable('PODMAN_ROOT', 'User')
+        if (-not [string]::IsNullOrWhiteSpace($u)) {
+            $root = [IO.Path]::GetFullPath($u).TrimEnd('\')
+        }
+    }
+
+    if (-not $root) { return 'default (PODMAN_ROOT not set)' }
+
+    $xdgData = $env:XDG_DATA_HOME
+    if ([string]::IsNullOrWhiteSpace($xdgData)) {
+        $xdgData = [Environment]::GetEnvironmentVariable('XDG_DATA_HOME', 'User')
+    }
+    if ([string]::IsNullOrWhiteSpace($xdgData)) {
+        $xdgData = [Environment]::GetEnvironmentVariable('XDG_DATA_HOME', 'Machine')
+    }
+
+    if (-not [string]::IsNullOrWhiteSpace($xdgData)) {
+        $dataHome = [IO.Path]::GetFullPath($xdgData).TrimEnd('\')
+        $underRoot = $dataHome.Equals($root, [StringComparison]::OrdinalIgnoreCase) -or
+                     $dataHome.StartsWith($root + '\', [StringComparison]::OrdinalIgnoreCase)
+        if (-not $underRoot) {
+            throw "XDG_DATA_HOME ('$dataHome') must be under PODMAN_ROOT ('$root') for isolated storage."
+        }
+
+        $machinePath = Join-Path $dataHome 'containers\podman\machine'
+        if (-not (Test-Path -LiteralPath $machinePath)) {
+            throw "Podman machine storage path does not exist: $machinePath"
+        }
+
+        $item = Get-Item -LiteralPath $machinePath -Force -ErrorAction Stop
+        if ($item.Attributes.ToString().Contains('ReparsePoint')) {
+            throw "Podman machine path must be a real directory when XDG_DATA_HOME is set: $machinePath"
+        }
+        return "XDG_DATA_HOME -> $machinePath"
+    }
+
+    # Fallback: Hyper-V layout exists on disk even if XDG_DATA_HOME is unset in this shell.
+    $hypervDir = Join-Path $root 'containers\podman\machine'
+    if (Test-Path -LiteralPath $hypervDir) {
+        $item = Get-Item -LiteralPath $hypervDir -Force -ErrorAction Stop
+        if (-not $item.Attributes.ToString().Contains('ReparsePoint')) {
+            return "Hyper-V layout on disk (XDG_DATA_HOME not set in this shell) -> $hypervDir"
+        }
+    }
+
+    # Legacy junction layout
+    $expected = [IO.Path]::GetFullPath((Join-Path $root 'machine')).TrimEnd('\')
     $machinePath = Join-Path $env:USERPROFILE '.local\share\containers\podman\machine'
+    if (-not (Test-Path -LiteralPath $machinePath)) {
+        throw "Podman machine path missing: $machinePath (set XDG_DATA_HOME=$root or create the junction)"
+    }
+
     $item = Get-Item -LiteralPath $machinePath -Force -ErrorAction Stop
-    if (-not $item.Attributes.ToString().Contains('ReparsePoint')) { throw "Podman machine path is not a junction: $machinePath" }
+    if (-not $item.Attributes.ToString().Contains('ReparsePoint')) {
+        throw "Podman machine path is not a junction and XDG_DATA_HOME is unset: $machinePath"
+    }
+
     $target = [string]$item.Target
     if ([IO.Path]::GetFullPath($target).TrimEnd('\') -ine $expected) {
         throw "Podman machine storage target is '$target'; expected '$expected'."
     }
+    return "junction -> $expected"
 }
+
 function Assert-NoHostShares {
     $mounts = (Invoke-Podman machine ssh -- 'findmnt -rn -t 9p -o TARGET,SOURCE || true' | Out-String).Trim()
     if ($mounts) {
